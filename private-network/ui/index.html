@@ -148,7 +148,8 @@ async function refresh() {
 function render() {
   if (!status && !loadFailed) return;
   const waiting = signingIn || (status && ['waitingApproval', 'unreachable'].includes(status.state));
-  if (waiting) startPoll(); else stopPoll();
+  // Waiting: every 2 s. Joined: every 15 s, so My machines and their state follow the network while the page is open.
+  setPoll(waiting ? POLL_WAITING_MS : status && status.state === 'joined' ? POLL_JOINED_MS : 0);
   if (!status) { root.innerHTML = '<p class="error" role="alert">' + esc(loadFailed) + '</p>'; return; }
   let html = '';
   if (status.state === 'waitingApproval') html += approvalBlock() + '<hr class="divider">' + leaveBlock();
@@ -237,8 +238,15 @@ function wire() {
   on('leaveno', () => { leaving = false; render(); });
   on('leaveyes', () => run('leave', async () => { status = await call('leave'); leaving = false; mode = 'signin'; await refresh(); }));
 }
-function startPoll() { if (poll) return; poll = setInterval(refresh, 2000); }
-function stopPoll() { if (poll) clearInterval(poll); poll = null; }
+const POLL_WAITING_MS = 2000; const POLL_JOINED_MS = 15000; let pollEvery = 0;
+function setPoll(ms) {
+  if (ms === pollEvery) return;
+  if (poll) clearInterval(poll);
+  pollEvery = ms;
+  // Not while an action runs (it refreshes itself) or while the page is hidden (it refreshes when shown again).
+  poll = ms ? setInterval(() => { if (!busy && !document.hidden) refresh(); }, ms) : null;
+}
+document.addEventListener('visibilitychange', () => { if (!document.hidden && !busy && status) refresh(); });
 
 refresh();
 </script>

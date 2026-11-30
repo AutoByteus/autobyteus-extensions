@@ -43,6 +43,8 @@ const RESTART_DELAYS_MS = [1_000, 2_000, 5_000, 15_000, 30_000]
 
 const TEXT = Object.freeze({
   starting: 'Starting the network program…',
+  // The app's approved wording for an installed extension that is off (Manage Nodes' card, `nodes.privateNetwork.setup.off`).
+  off: 'Private Network is installed but turned off on this node.',
   missing: 'The network program is missing. Remove Private Network and install it again.',
   notJoined: 'Not on your private network yet. Sign in with Tailscale below.',
   waitingApproval: 'Waiting for approval in your Tailscale admin console.',
@@ -165,6 +167,8 @@ export function fileFromZip(bytes, name) {
 
 let program = null // { child, pending: Map, next, ready: Promise, version, closed }
 let stopping = false
+/** On: `start` was asked for and no `stop` since (a start in progress, a running program, or a restart after a crash). */
+let wanted = false
 let startFailure = null
 let restartTimer = null
 let restarts = 0
@@ -314,6 +318,7 @@ export default {
   /** Run at node start and when turned on: the program rejoins with its saved state (DS-9). */
   async start(ctx) {
     stopping = false
+    wanted = true
     const token = ++startToken
     try {
       await ensureProgram(ctx)
@@ -327,6 +332,8 @@ export default {
 
   async status(ctx) {
     if (!(await readInstallation(ctx))) return { ready: false, message: TEXT.missing }
+    // CR-T5-005: "starting" only while a start is wanted; after stop (also a stop that won during start), off.
+    if (!wanted) return { ready: false, message: TEXT.off }
     if (startFailure) return { ready: false, message: startFailure }
     if (!program || program.closed) return { ready: false, message: TEXT.starting }
     try {
@@ -339,6 +346,7 @@ export default {
 
   async stop(ctx) {
     stopping = true
+    wanted = false
     startToken += 1
     if (program) ctx.log('program stopped')
     await stopProgram()

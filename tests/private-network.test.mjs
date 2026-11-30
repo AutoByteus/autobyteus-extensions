@@ -104,7 +104,8 @@ test('a download that does not match its checksum installs nothing', async () =>
 
 test('start runs the program with its state, the node\'s caller socket and port 8000; the card says the approved text for each state', async () => {
   await part.install(ctxOf())
-  assert.deepEqual(await part.status(ctxOf()), { ready: false, message: 'Starting the network program…' })
+  // CR-T5-005: installed and not started (Off): the app's approved wording, not "starting".
+  assert.deepEqual(await part.status(ctxOf()), { ready: false, message: 'Private Network is installed but turned off on this node.' })
   await part.start(ctxOf())
   const [args] = await programCalls()
   const parsed = JSON.parse(args.slice('args '.length))
@@ -156,10 +157,13 @@ test('a program that stops is started again with its state; what it printed is l
 test('a stop during start leaves no program running; without the node\'s socket the start says so', async () => {
   await part.install(ctxOf())
   const starting = part.start(ctxOf())
+  // While the start is in progress: starting.
+  assert.deepEqual(await part.status(ctxOf()), { ready: false, message: 'Starting the network program…' })
   await part.stop(ctxOf())
   await starting.catch(() => undefined)
   await new Promise((r) => setTimeout(r, 200))
-  assert.deepEqual(await part.status(ctxOf()), { ready: false, message: 'Starting the network program…' })
+  // CR-T5-005: the stop won: off, not "starting" (the app's approved wording for an installed extension that is off).
+  assert.deepEqual(await part.status(ctxOf()), { ready: false, message: 'Private Network is installed but turned off on this node.' })
   await assert.rejects(part.start(ctxOf([], [], null)), /does not give Private Network its connection socket\. Update AutoByteus\./)
 })
 
@@ -202,3 +206,66 @@ test('the page sends the sign-in link only to AutoByteus as openUrl, and logs no
   assert.ok(!/console\.(log|info|warn|error)/.test(page), 'the page logs nothing')
   for (const call of ['status', 'machines', 'signIn', 'useAuthKey', 'leave']) assert.ok(page.includes(`call('${call}'`), call)
 })
+
+// CR-T5-006: the page's own script, run with a minimal stand-in for the frame (a scripted bridge, a fake root element,
+// timers the test drives): a machine that joins while the page is open appears without reopening it.
+test('the open page follows the network while joined: a machine that joins appears; a hidden page waits, then refreshes when shown', async () => {
+  const { runInNewContext } = await import('node:vm')
+  const html = await fs.readFile(path.resolve('private-network/ui/index.html'), 'utf8')
+  const script = html.slice(html.indexOf('<script>') + '<script>'.length, html.lastIndexOf('</script>'))
+  const machine = (name, ip, online = true) => ({ name, ip, id: `n-${name}`, account: 'alex@example.com', sharedBy: null, online })
+  let machines = [machine('studio', '100.88.20.20')]
+  const calls = []
+  const intervals = []
+  const listeners = { window: [], document: [] }
+  const root = { innerHTML: '' }
+  const parent = {
+    postMessage(message) {
+      if (!message.call) return
+      calls.push(message.call)
+      const output = message.call === 'status'
+        ? { state: 'joined', machine: { name: 'home-mac', ip: '100.88.10.10', id: 'nMe', account: 'alex@example.com' }, message: 'Connected.' }
+        : message.call === 'machines' ? machines : null
+      queueMicrotask(() => listeners.window.forEach((fn) => fn({ source: parent, data: { id: message.id, ok: true, output } })))
+    },
+  }
+  const document = {
+    hidden: false,
+    getElementById: (id) => (id === 'root' ? root : null),
+    documentElement: { getBoundingClientRect: () => ({ height: 100 }), lang: 'en' },
+    body: {},
+    addEventListener: (type, fn) => { if (type === 'visibilitychange') listeners.document.push(fn) },
+  }
+  runInNewContext(script, {
+    document, parent, queueMicrotask, Promise, Object, String, Math, Error, JSON, Array,
+    addEventListener: (type, fn) => { if (type === 'message') listeners.window.push(fn) },
+    setInterval: (fn, ms) => { intervals.push({ fn, ms, cleared: false }); return intervals.length },
+    clearInterval: (handle) => { if (intervals[handle - 1]) intervals[handle - 1].cleared = true },
+    ResizeObserver: class { observe() {} }, MutationObserver: class { observe() {} },
+    NodeFilter: { SHOW_TEXT: 4 },
+  })
+  const settle = () => new Promise((resolve) => setTimeout(resolve, 10))
+  const tick = async () => { for (const timer of intervals.filter((t) => !t.cleared)) timer.fn(); await settle() }
+  await settle()
+  assert.ok(root.innerHTML.includes('studio') && !root.innerHTML.includes('nas-box'), 'the first list')
+  const live = intervals.filter((t) => !t.cleared)
+  assert.deepEqual(live.map((t) => t.ms), [15000], 'while joined: one refresh every 15 s')
+
+  machines = [machine('studio', '100.88.20.20', false), machine('nas-box', '100.88.30.30')]
+  await tick()
+  assert.ok(root.innerHTML.includes('nas-box'), 'a machine that joined while the page is open is listed')
+  assert.ok(root.innerHTML.includes('100.88.30.30'))
+
+  // Hidden: the interval asks nothing; shown again: the page refreshes at once.
+  document.hidden = true
+  machines = [...machines, machine('pi', '100.88.40.40')]
+  const asked = calls.length
+  await tick()
+  assert.equal(calls.length, asked, 'a hidden page asks nothing')
+  document.hidden = false
+  listeners.document.forEach((fn) => fn())
+  await settle()
+  assert.ok(root.innerHTML.includes('pi'), 'shown again: refreshed at once')
+  assert.ok(intervals.filter((t) => !t.cleared).length === 1, 'still one interval')
+})
+
