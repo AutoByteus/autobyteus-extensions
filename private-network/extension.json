@@ -1,0 +1,22 @@
+{
+  "id": "private-network",
+  "name": "Private Network",
+  "description": "Connect your AutoByteus nodes through your Tailscale account. AutoByteus is never opened to the internet. Needs no administrator password; downloads about 30 MB on install.",
+  "version": "1.0.0",
+  "contractVersion": 1,
+  "offeredOn": "every-node",
+  "provides": "private-network",
+  "platforms": [
+    "darwin-arm64",
+    "darwin-x64",
+    "linux-x64",
+    "linux-arm64",
+    "win32-x64"
+  ],
+  "translations": {
+    "zh-CN": {
+      "name": "私有网络",
+      "description": "通过你的 Tailscale 账号连接你的 AutoByteus 节点。AutoByteus 永远不会暴露到互联网。无需管理员密码；安装时下载约 30 MB。"
+    }
+  }
+}

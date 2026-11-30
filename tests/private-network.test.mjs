@@ -1,0 +1,204 @@
+// Private Network's server part (contract §4, `provides: "private-network"`, autobyteus-661) against a scripted network
+// program: a real archive and SHA256SUMS served over local HTTP (the developer override), whose binary is a small Node
+// script speaking the program's protocol (JSON lines on stdin/stdout, a `ready` event first; README of
+// AutoByteus/autobyteus-network). Every sign-in link and auth key here is made up.
+import assert from 'node:assert/strict'
+import { createHash } from 'node:crypto'
+import fs from 'node:fs/promises'
+import http from 'node:http'
+import os from 'node:os'
+import path from 'node:path'
+import { after, afterEach, before, beforeEach, test } from 'node:test'
+import { pathToFileURL } from 'node:url'
+import { deflateRawSync } from 'node:zlib'
+import { packTarGz } from '../scripts/lib/tar-gz.mjs'
+
+const LINK = 'https://login.tailscale.com/a/made-up-link'
+const GOOD_KEY = 'tskey-auth-made-up-good'
+const PROGRAM = `#!/usr/bin/env node
+const fs = require('node:fs'); const readline = require('node:readline');
+const log = (line) => fs.appendFileSync(process.env.FAKE_PROGRAM_LOG, line + '\\n');
+log('args ' + JSON.stringify(process.argv.slice(2)));
+if (process.env.FAKE_PROGRAM_CRASH && !fs.existsSync(process.env.FAKE_PROGRAM_CRASH)) {
+  fs.writeFileSync(process.env.FAKE_PROGRAM_CRASH, 'crashed');
+  process.stderr.write('visit ${LINK} with ${GOOD_KEY}\\n'); process.exit(3);
+}
+const stateFile = process.env.FAKE_PROGRAM_STATE;
+const read = () => { try { return fs.readFileSync(stateFile, 'utf8').trim() } catch { return 'notJoined' } };
+const me = { name: 'home-mac', ip: '100.88.10.10', id: 'nMe', account: 'alex@example.com' };
+const send = (message) => process.stdout.write(JSON.stringify(message) + '\\n');
+setTimeout(() => send({ event: 'ready', result: { version: '0.1.0' } }), 30);
+readline.createInterface({ input: process.stdin }).on('line', (line) => {
+  const { id, action, input } = JSON.parse(line); log('action ' + action);
+  const ok = (result) => send({ id, ok: true, result }); const no = (code, message) => send({ id, ok: false, error: { code, message } });
+  if (action === 'status') { const state = read(); return ok(state === 'joined' ? { state, machine: me, message: 'joined' } : { state, message: 'program says ' + state }); }
+  if (action === 'machines') return ok([{ name: 'studio', ip: '100.88.10.20', id: 'nStudio', account: 'alex@example.com', online: true }]);
+  if (action === 'relay') return ok({ port: 41234, credential: 'made-up-relay-credential' });
+  if (action === 'signIn') return ok({ loginUrl: '${LINK}' });
+  if (action === 'useAuthKey') { if (input.key !== '${GOOD_KEY}') return no('AUTH_KEY_REFUSED', 'refused ' + input.key); fs.writeFileSync(stateFile, 'joined'); return ok({ state: 'joined', machine: me, message: 'joined' }); }
+  if (action === 'leave') { fs.writeFileSync(stateFile, 'notJoined'); return ok({ state: 'notJoined', message: 'left' }); }
+  no('UNKNOWN_ACTION', action);
+});
+`
+
+const platform = `${process.platform}-${process.arch === 'x64' ? 'x64' : process.arch}`
+const binary = process.platform === 'win32' ? 'autobyteus-network.exe' : 'autobyteus-network'
+const archiveName = `autobyteus-network-0.1.0-${platform}.${process.platform === 'win32' ? 'zip' : 'tar.gz'}`
+const archive = packTarGz([{ name: binary, data: Buffer.from(PROGRAM), mode: 0o755 }, { name: 'README.md', data: Buffer.from('readme') }])
+const sha = (bytes) => createHash('sha256').update(bytes).digest('hex')
+let server, base, root, programLog, part, n = 0, sums
+const ctxOf = (logs = [], progress = [], privateNetwork = { callerSocketPath: '/tmp/made-up-caller.sock', nodePort: 29695 }) =>
+  ({ dir: path.join(root, 'private-network', 'data'), platform, log: (line) => logs.push(line), progress: (p) => progress.push(p), privateNetwork })
+const load = async () => (await import(`${pathToFileURL(path.resolve('private-network/server/index.mjs')).href}?test=${++n}`))
+const programCalls = async () => (await fs.readFile(programLog, 'utf8').catch(() => '')).split('\n').filter(Boolean)
+const waitFor = async (fn, ms = 5000) => { const end = Date.now() + ms; while (Date.now() < end) { if (await fn()) return; await new Promise((r) => setTimeout(r, 25)) } throw new Error('timed out') }
+
+before(async () => {
+  server = http.createServer((request, response) => {
+    if (request.url === '/SHA256SUMS') response.end(sums)
+    else if (request.url === `/${archiveName}`) { response.setHeader('content-length', archive.length); response.end(archive) }
+    else { response.statusCode = 404; response.end() }
+  })
+  await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve))
+  base = `http://127.0.0.1:${server.address().port}`
+})
+after(() => server.close())
+beforeEach(async () => {
+  root = await fs.mkdtemp(path.join(os.tmpdir(), 'private-network-test-'))
+  programLog = path.join(root, 'program.log')
+  process.env.FAKE_PROGRAM_LOG = programLog
+  process.env.FAKE_PROGRAM_STATE = path.join(root, 'state.txt')
+  delete process.env.FAKE_PROGRAM_CRASH
+  sums = `${sha(archive)}  ${archiveName}\n`
+  process.env.AUTOBYTEUS_PRIVATE_NETWORK_PROGRAM_URL = base
+  await fs.mkdir(ctxOf().dir, { recursive: true })
+  part = (await load()).default
+})
+afterEach(async () => { await part.stop(ctxOf()); delete process.env.AUTOBYTEUS_PRIVATE_NETWORK_PROGRAM_URL })
+
+test('the release pin is still a placeholder: an install refuses clearly and downloads nothing', async () => {
+  delete process.env.AUTOBYTEUS_PRIVATE_NETWORK_PROGRAM_URL
+  const module = await load()
+  assert.ok(Object.values(module.PROGRAM_SHA256).every((value) => !/^[0-9a-f]{64}$/.test(value)), 'no release is pinned yet')
+  const progress = []
+  await assert.rejects(module.default.install(ctxOf([], progress)), /The network program 0\.1\.0 is not released yet, so Private Network cannot be installed\. Nothing was downloaded\./)
+  assert.deepEqual(progress, [])
+  await assert.rejects(fs.access(path.join(ctxOf().dir, 'program')))
+})
+
+test('install from a developer folder: SHA256SUMS, a download with its percent, the checksum, the binary only', async () => {
+  const progress = []
+  await part.install(ctxOf([], progress))
+  assert.ok(progress.some((p) => /^Downloading the network program · \d+ of \d+ MB$/.test(p.message) && p.percent === 100), JSON.stringify(progress))
+  assert.deepEqual(progress.at(-1), { message: 'Checking the network program', percent: null })
+  assert.deepEqual(JSON.parse(await fs.readFile(path.join(ctxOf().dir, 'installation.json'), 'utf8')), { programVersion: '0.1.0', binary })
+  assert.deepEqual(await fs.readdir(path.join(ctxOf().dir, 'program')), [binary])
+  if (process.platform !== 'win32') assert.equal((await fs.stat(path.join(ctxOf().dir, 'program', binary))).mode & 0o111, 0o111)
+})
+
+test('a download that does not match its checksum installs nothing', async () => {
+  sums = `${'0'.repeat(64)}  ${archiveName}\n`
+  await assert.rejects(part.install(ctxOf()), /does not match its checksum .* Nothing was installed\./)
+  await assert.rejects(fs.access(path.join(ctxOf().dir, 'installation.json')))
+})
+
+test('start runs the program with its state, the node\'s caller socket and port 8000; the card says the approved text for each state', async () => {
+  await part.install(ctxOf())
+  assert.deepEqual(await part.status(ctxOf()), { ready: false, message: 'Starting the network program…' })
+  await part.start(ctxOf())
+  const [args] = await programCalls()
+  const parsed = JSON.parse(args.slice('args '.length))
+  assert.deepEqual([parsed[0], parsed[1], parsed[4], parsed[5], parsed[6], parsed[7]],
+    ['--state-dir', path.join(ctxOf().dir, 'state'), '--caller-socket', '/tmp/made-up-caller.sock', '--listen-port', '8000'])
+  const card = async (state) => { await fs.writeFile(process.env.FAKE_PROGRAM_STATE, state); return part.status(ctxOf()) }
+  assert.deepEqual(await card('notJoined'), { ready: false, message: 'Not on your private network yet. Sign in with Tailscale below.' })
+  assert.deepEqual(await card('waitingApproval'), { ready: false, message: 'Waiting for approval in your Tailscale admin console.' })
+  assert.deepEqual(await card('expired'), { ready: false, message: 'Your Tailscale sign-in expired. Sign in again.' })
+  assert.deepEqual(await card('signedOut'), { ready: false, message: 'Signed out of Tailscale. Sign in again.' })
+  assert.deepEqual(await card('unreachable'), { ready: false, message: 'Tailscale can’t be reached from this computer. Trying again by itself.' })
+  assert.deepEqual(await card('joined'), { ready: true, message: 'Connected to your private network as home-mac.' })
+  const status = await part.actions.status(ctxOf())
+  assert.deepEqual(status, { state: 'joined', machine: { name: 'home-mac', ip: '100.88.10.10', id: 'nMe', account: 'alex@example.com' }, message: 'Connected to your private network as home-mac.' })
+  assert.equal((await part.actions.machines(ctxOf()))[0].id, 'nStudio')
+  assert.deepEqual(await part.actions.relay(ctxOf()), { port: 41234, credential: 'made-up-relay-credential' })
+})
+
+test('sign-in links and auth keys reach the page and the program, never the log', async () => {
+  const logs = []
+  await part.install(ctxOf(logs))
+  await part.start(ctxOf(logs))
+  assert.deepEqual(await part.actions.signIn(ctxOf(logs)), { loginUrl: LINK })
+  await assert.rejects(part.actions.useAuthKey(ctxOf(logs), { json: { key: 'tskey-auth-made-up-wrong' } }),
+    { message: 'Tailscale did not accept that auth key: it may be mistyped, used or expired. Make a new one in the admin console under Settings → Keys.' })
+  await assert.rejects(part.actions.useAuthKey(ctxOf(logs), { json: { key: ' ' } }), /Paste an auth key first/)
+  const joined = await part.actions.useAuthKey(ctxOf(logs), { json: { key: GOOD_KEY } })
+  assert.equal(joined.state, 'joined')
+  const left = await part.actions.leave(ctxOf(logs))
+  assert.deepEqual(left, { state: 'notJoined', message: 'Not on your private network yet. Sign in with Tailscale below.',
+    lastMachine: { name: 'home-mac', ip: '100.88.10.10', account: 'alex@example.com' } })
+  const text = logs.join('\n')
+  assert.ok(!text.includes('login.tailscale.com') && !text.includes('tskey-'), text)
+  assert.ok(logs.includes('join: auth key used (the key itself is never logged)') && logs.includes('leave: this machine left the private network'))
+})
+
+test('a program that stops is started again with its state; what it printed is logged without links or keys', async () => {
+  process.env.FAKE_PROGRAM_CRASH = path.join(root, 'crashed-once')
+  const logs = []
+  await part.install(ctxOf(logs))
+  await assert.rejects(part.start(ctxOf(logs)))
+  await waitFor(async () => (await programCalls()).filter((line) => line.startsWith('args ')).length === 2)
+  await waitFor(async () => (await part.status(ctxOf())).message === 'Not on your private network yet. Sign in with Tailscale below.')
+  const crash = logs.find((line) => line.startsWith('program stopped unexpectedly (exit 3)'))
+  assert.ok(crash, logs.join('\n'))
+  assert.equal(crash, 'program stopped unexpectedly (exit 3): visit <link> with <auth key>')
+})
+
+test('a stop during start leaves no program running; without the node\'s socket the start says so', async () => {
+  await part.install(ctxOf())
+  const starting = part.start(ctxOf())
+  await part.stop(ctxOf())
+  await starting.catch(() => undefined)
+  await new Promise((r) => setTimeout(r, 200))
+  assert.deepEqual(await part.status(ctxOf()), { ready: false, message: 'Starting the network program…' })
+  await assert.rejects(part.start(ctxOf([], [], null)), /does not give Private Network its connection socket\. Update AutoByteus\./)
+})
+
+test('the Windows archive: the binary is read from a .zip, stored or deflated', async () => {
+  const { fileFromZip } = await load()
+  const zip = (entries) => {
+    const locals = []; const centrals = []; let offset = 0
+    for (const { name, data, method } of entries) {
+      const body = method === 8 ? deflateRawSync(data) : data
+      const local = Buffer.alloc(30); local.writeUInt32LE(0x04034b50, 0); local.writeUInt16LE(method, 8); local.writeUInt32LE(body.length, 18); local.writeUInt32LE(data.length, 22); local.writeUInt16LE(name.length, 26)
+      const central = Buffer.alloc(46); central.writeUInt32LE(0x02014b50, 0); central.writeUInt16LE(method, 10); central.writeUInt32LE(body.length, 20); central.writeUInt32LE(data.length, 24); central.writeUInt16LE(name.length, 28); central.writeUInt32LE(offset, 42)
+      locals.push(local, Buffer.from(name), body); centrals.push(central, Buffer.from(name)); offset += 30 + name.length + body.length
+    }
+    const directory = Buffer.concat(centrals)
+    const end = Buffer.alloc(22); end.writeUInt32LE(0x06054b50, 0); end.writeUInt16LE(entries.length, 8); end.writeUInt16LE(entries.length, 10); end.writeUInt32LE(directory.length, 12); end.writeUInt32LE(offset, 16)
+    return Buffer.concat([...locals, directory, end])
+  }
+  const bytes = zip([{ name: 'README.md', data: Buffer.from('readme'), method: 0 }, { name: 'autobyteus-network.exe', data: Buffer.from('MZ program bytes'.repeat(20)), method: 8 }])
+  assert.equal(fileFromZip(bytes, 'autobyteus-network.exe').toString(), 'MZ program bytes'.repeat(20))
+  assert.equal(fileFromZip(bytes, 'README.md').toString(), 'readme')
+  assert.equal(fileFromZip(bytes, 'missing'), null)
+})
+
+test('the package packs with the contract layout; it provides the private-network role on every node', async () => {
+  const { packExtension } = await import('../scripts/pack.mjs')
+  const { readTarGz } = await import('../scripts/lib/tar-gz.mjs')
+  const out = await fs.mkdtemp(path.join(os.tmpdir(), 'private-network-pack-'))
+  const packed = await packExtension('private-network', { outDir: out })
+  const files = readTarGz(await fs.readFile(packed.file))
+  assert.deepEqual([...files.keys()].sort(), ['extension.json', 'server/index.mjs', 'ui/index.html'])
+  const description = JSON.parse(files.get('extension.json'))
+  assert.equal(description.offeredOn, 'every-node')
+  assert.equal(description.provides, 'private-network')
+  assert.deepEqual(description.platforms, ['darwin-arm64', 'darwin-x64', 'linux-x64', 'linux-arm64', 'win32-x64'])
+})
+
+test('the page sends the sign-in link only to AutoByteus as openUrl, and logs nothing', async () => {
+  const page = await fs.readFile(path.resolve('private-network/ui/index.html'), 'utf8')
+  assert.ok(page.includes("parent.postMessage({ openUrl: loginUrl }, '*')"))
+  assert.ok(!/console\.(log|info|warn|error)/.test(page), 'the page logs nothing')
+  for (const call of ['status', 'machines', 'signIn', 'useAuthKey', 'leave']) assert.ok(page.includes(`call('${call}'`), call)
+})

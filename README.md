@@ -22,6 +22,19 @@ scripts/                pack, check-catalog, sign-catalog
 | Extension | Offered on | What it downloads |
 | --- | --- | --- |
 | `voice-input` | the desktop app's own node | the voice runtime (pinned 0.3.2, `AutoByteus/autobyteus-voice-runtime`) and its speech model |
+| `private-network` | every node | the AutoByteus Network program (pinned 0.1.0, `AutoByteus/autobyteus-network`): this node joins the owner's tailnet as a machine of its own; `provides: "private-network"` |
+
+### Private Network: the program pin and the developer override
+
+`private-network/server/index.mjs` pins the program release `v0.1.0` with each platform's archive SHA-256
+(`PROGRAM_SHA256`). Until that release exists the values are placeholders, and every install refuses with "The network
+program 0.1.0 is not released yet…" before downloading anything.
+
+An extension developer running their own program build sets `AUTOBYTEUS_PRIVATE_NETWORK_PROGRAM_URL` in the node's
+environment, read at each install: a folder (an `http(s)` URL or a local path) holding the program's archives and their
+`SHA256SUMS`, the release's own layout. The archive for the node's platform is taken from `SHA256SUMS` and checked
+against it. Like the catalog overrides, this is no way around AutoByteus's signing: whoever sets the node's environment
+already controls that computer.
 
 ## Tests
 
@@ -31,6 +44,11 @@ check and signing.
 ## Releasing
 
 Nothing is released without the founder's word.
+
+**Private Network's order** (each step on the founder's word): release the program
+(`AutoByteus/autobyteus-network`, `v<version>`) → fill `PROGRAM_SHA256` in `private-network/server/index.mjs` from that
+release's `SHA256SUMS` → release the package (`private-network-v<version>`) → its catalog entry and the catalog →
+the AutoByteus app that uses it. A package whose `PROGRAM_SHA256` still holds placeholders is never released.
 
 1. **A package.** Raise the version in `<id>/extension.json`, merge, then push the tag `<id>-v<version>` (for example
    `voice-input-v1.0.0`). The workflow *Release an extension* tests, packs and publishes `<id>-<version>.tar.gz` and
