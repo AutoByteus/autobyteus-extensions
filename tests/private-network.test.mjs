@@ -76,12 +76,52 @@ beforeEach(async () => {
 })
 afterEach(async () => { await part.stop(ctxOf()); delete process.env.AUTOBYTEUS_PRIVATE_NETWORK_PROGRAM_URL })
 
-test('the release pin is still a placeholder: an install refuses clearly and downloads nothing', async () => {
+const PLATFORMS = ['darwin-arm64', 'darwin-x64', 'linux-x64', 'linux-arm64', 'win32-x64']
+const RELEASE = 'https://github.com/AutoByteus/autobyteus-network/releases/download/v0.1.0'
+/** Records every fetch and answers 404, so nothing leaves this computer; returns the requested URLs and a restore. */
+const recordFetch = () => {
+  const original = globalThis.fetch
+  const urls = []
+  globalThis.fetch = async (url) => { urls.push(String(url)); return new Response(null, { status: 404 }) }
+  return { urls, restore: () => { globalThis.fetch = original } }
+}
+
+test('the release pin: all five platforms are pinned to v0.1.0, each with a 64-hex SHA-256', async () => {
+  const module = await load()
+  assert.equal(module.PROGRAM_VERSION, '0.1.0')
+  assert.deepEqual(Object.keys(module.PROGRAM_SHA256).sort(), [...PLATFORMS].sort())
+  for (const platformName of PLATFORMS) assert.match(module.PROGRAM_SHA256[platformName], /^[0-9a-f]{64}$/, platformName)
+})
+
+test('without an override, install downloads the pinned release\'s archive for its platform (the release URL and file name)', { skip: !PLATFORMS.includes(platform) }, async () => {
   delete process.env.AUTOBYTEUS_PRIVATE_NETWORK_PROGRAM_URL
   const module = await load()
-  assert.ok(Object.values(module.PROGRAM_SHA256).every((value) => !/^[0-9a-f]{64}$/.test(value)), 'no release is pinned yet')
+  const fetched = recordFetch()
+  try {
+    await assert.rejects(module.default.install(ctxOf()), /Could not download the network program: HTTP 404\./)
+  } finally { fetched.restore() }
+  assert.deepEqual(fetched.urls, [`${RELEASE}/${archiveName}`])
+  await assert.rejects(fs.access(path.join(ctxOf().dir, 'installation.json')))
+})
+
+test('a placeholder pin (fixture: the package with its pins set back to not-released) refuses install clearly and downloads nothing', async () => {
+  delete process.env.AUTOBYTEUS_PRIVATE_NETWORK_PROGRAM_URL
+  // The real package is pinned; the fixture is its own source with each pin replaced by the placeholder it had before.
+  const source = await fs.readFile(path.resolve('private-network/server/index.mjs'), 'utf8')
+  let replaced = 0
+  const fixtureSource = source.replace(/('(?:darwin-arm64|darwin-x64|linux-x64|linux-arm64|win32-x64)'): '[0-9a-f]{64}'/g, (_, key) => { replaced += 1; return `${key}: 'not-released-yet'` })
+  assert.equal(replaced, PLATFORMS.length, 'the fixture sets every pin back to the placeholder')
+  const fixture = path.join(root, 'placeholder-pin', 'index.mjs')
+  await fs.mkdir(path.dirname(fixture), { recursive: true })
+  await fs.writeFile(fixture, fixtureSource)
+  const module = await import(pathToFileURL(fixture).href)
+  assert.ok(Object.values(module.PROGRAM_SHA256).every((value) => !/^[0-9a-f]{64}$/.test(value)), 'no pin in the fixture')
   const progress = []
-  await assert.rejects(module.default.install(ctxOf([], progress)), /The network program 0\.1\.0 is not released yet, so Private Network cannot be installed\. Nothing was downloaded\./)
+  const fetched = recordFetch()
+  try {
+    await assert.rejects(module.default.install(ctxOf([], progress)), /The network program 0\.1\.0 is not released yet, so Private Network cannot be installed\. Nothing was downloaded\./)
+  } finally { fetched.restore() }
+  assert.deepEqual(fetched.urls, [])
   assert.deepEqual(progress, [])
   await assert.rejects(fs.access(path.join(ctxOf().dir, 'program')))
 })

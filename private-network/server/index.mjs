@@ -21,18 +21,17 @@ import path from 'node:path'
 import { gunzipSync, inflateRawSync } from 'node:zlib'
 
 /**
- * The pinned program release. Its SHA-256s are filled from the release's SHA256SUMS when 0.1.0 is released, on the
- * founder's word (README, Releasing). Until then every install from the release refuses (never unchecked).
+ * The pinned program release: each platform's archive SHA-256, copied from the v0.1.0 release's SHA256SUMS (README,
+ * Releasing). A pin that is not a SHA-256 (a placeholder) makes every install from the release refuse (never unchecked).
  */
 export const PROGRAM_VERSION = '0.1.0'
 const RELEASE_URL = `https://github.com/AutoByteus/autobyteus-network/releases/download/v${PROGRAM_VERSION}`
-const NOT_RELEASED = 'not-released-yet'
 export const PROGRAM_SHA256 = Object.freeze({
-  'darwin-arm64': NOT_RELEASED,
-  'darwin-x64': NOT_RELEASED,
-  'linux-x64': NOT_RELEASED,
-  'linux-arm64': NOT_RELEASED,
-  'win32-x64': NOT_RELEASED,
+  'darwin-arm64': 'db79a744ffcbf945cc53f5df7b9bca03d14180fe48e25dfd7f6d709b900b317d',
+  'darwin-x64': '04a3bab82532c2fbf81c3841873ca22e8bcb26cd394fe9817a5f9cf259d6adfe',
+  'linux-x64': 'c90569f64890b520a6daf20dc69b394772884a8049f1c8cecc7309950f2972a4',
+  'linux-arm64': '498e988d18e8e9381fdc5cd0efe94b3c38ee45ee893fd32b9ce67efaaeab8d5f',
+  'win32-x64': '685c033c5f5a6146e0103b16f7d79920d575efc41f5746b943db2a80f951e85e',
 })
 /** An extension developer's own program build: a folder (http(s) URL or local path) with the archives and SHA256SUMS. */
 const PROGRAM_URL_ENV = 'AUTOBYTEUS_PRIVATE_NETWORK_PROGRAM_URL'

@@ -27,8 +27,10 @@ scripts/                pack, check-catalog, sign-catalog
 ### Private Network: the program pin and the developer override
 
 `private-network/server/index.mjs` pins the program release `v0.1.0` with each platform's archive SHA-256
-(`PROGRAM_SHA256`). Until that release exists the values are placeholders, and every install refuses with "The network
-program 0.1.0 is not released yet…" before downloading anything.
+(`PROGRAM_SHA256`). The values are the released program's checksums, copied from the release's `SHA256SUMS`; an
+install downloads its platform's archive from the release and checks it against its pin. A pin that is not a SHA-256
+(a placeholder) makes every install refuse with "The network program 0.1.0 is not released yet…" before downloading
+anything (the tests prove it on a fixture).
 
 An extension developer running their own program build sets `AUTOBYTEUS_PRIVATE_NETWORK_PROGRAM_URL` in the node's
 environment, read at each install: a folder (an `http(s)` URL or a local path) holding the program's archives and their
