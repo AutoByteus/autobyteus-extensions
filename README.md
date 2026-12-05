@@ -22,9 +22,9 @@ scripts/                pack, check-catalog, sign-catalog
 | Extension | Offered on | What it downloads |
 | --- | --- | --- |
 | `voice-input` | the desktop app's own node | the voice runtime (pinned 0.3.2, `AutoByteus/autobyteus-voice-runtime`) and its speech model |
-| `private-network` | every node | the AutoByteus Network program (pinned 0.1.0, `AutoByteus/autobyteus-network`): this node joins the owner's tailnet as a machine of its own; `provides: "private-network"` |
+| Tailscale (`private-network`) | every node | the AutoByteus Network program (pinned 0.1.0, `AutoByteus/autobyteus-network`): this node joins the owner's tailnet as a machine of its own; `provides: "private-network"` |
 
-### Private Network: the program pin and the developer override
+### Tailscale (`private-network`): the program pin and the developer override
 
 `private-network/server/index.mjs` pins the program release `v0.1.0` with each platform's archive SHA-256
 (`PROGRAM_SHA256`). The values are the released program's checksums, copied from the release's `SHA256SUMS`; an
@@ -47,7 +47,7 @@ check and signing.
 
 Nothing is released without the founder's word.
 
-**Private Network's order** (each step on the founder's word): release the program
+**The Tailscale extension's order** (each step on the founder's word): release the program
 (`AutoByteus/autobyteus-network`, `v<version>`) → fill `PROGRAM_SHA256` in `private-network/server/index.mjs` from that
 release's `SHA256SUMS` → release the package (`private-network-v<version>`) → its catalog entry and the catalog →
 the AutoByteus app that uses it. A package whose `PROGRAM_SHA256` still holds placeholders is never released.

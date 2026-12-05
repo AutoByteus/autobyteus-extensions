@@ -1,5 +1,5 @@
-// Private Network's server part (AutoByteus extension contract, version 1, §4; `provides: "private-network"`,
-// autobyteus-661).
+// The Tailscale extension's server part (id `private-network`; AutoByteus extension contract, version 1, §4;
+// `provides: "private-network"`, autobyteus-661, named Tailscale by autobyteus-737).
 //
 // It installs the AutoByteus Network program (`AutoByteus/autobyteus-network`, Tailscale's tsnet: this node joins the
 // owner's tailnet as a machine of its own, in userspace, nothing else on the computer changes) into ctx.dir, runs it
@@ -43,16 +43,16 @@ const RESTART_DELAYS_MS = [1_000, 2_000, 5_000, 15_000, 30_000]
 const TEXT = Object.freeze({
   starting: 'Starting the network program…',
   // The app's approved wording for an installed extension that is off (Manage Nodes' card, `nodes.privateNetwork.setup.off`).
-  off: 'Private Network is installed but turned off on this node.',
-  missing: 'The network program is missing. Remove Private Network and install it again.',
-  notJoined: 'Not on your private network yet. Sign in with Tailscale below.',
+  off: 'Tailscale is installed but turned off on this node.',
+  missing: 'The network program is missing. Remove Tailscale and install it again.',
+  notJoined: 'Not on your Tailscale network yet. Sign in with Tailscale below.',
   waitingApproval: 'Waiting for approval in your Tailscale admin console.',
   expired: 'Your Tailscale sign-in expired. Sign in again.',
   signedOut: 'Signed out of Tailscale. Sign in again.',
   unreachable: 'Tailscale can’t be reached from this computer. Trying again by itself.',
-  joined: (name) => `Connected to your private network as ${name}.`,
+  joined: (name) => `Connected to your Tailscale network as ${name}.`,
   authKeyRefused: 'Tailscale did not accept that auth key: it may be mistyped, used or expired. Make a new one in the admin console under Settings → Keys.',
-  noSocket: 'This AutoByteus does not give Private Network its connection socket. Update AutoByteus.',
+  noSocket: 'This AutoByteus does not give Tailscale its connection socket. Update AutoByteus.',
 })
 
 const paths = (ctx) => ({
@@ -112,7 +112,7 @@ async function programSource(platform) {
   const sha256 = PROGRAM_SHA256[platform]
   if (!sha256) throw new Error(`The network program has no build for ${platform}.`)
   if (!/^[0-9a-f]{64}$/.test(sha256)) {
-    throw new Error(`The network program ${PROGRAM_VERSION} is not released yet, so Private Network cannot be installed. Nothing was downloaded.`)
+    throw new Error(`The network program ${PROGRAM_VERSION} is not released yet, so Tailscale cannot be installed. Nothing was downloaded.`)
   }
   const fileName = archiveName(PROGRAM_VERSION, platform)
   return { location: `${RELEASE_URL}/${fileName}`, sha256, version: PROGRAM_VERSION, fileName }

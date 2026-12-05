@@ -1,4 +1,4 @@
-// Private Network's server part (contract §4, `provides: "private-network"`, autobyteus-661) against a scripted network
+// The Tailscale extension's server part (id `private-network`, contract §4, `provides: "private-network"`, autobyteus-661) against a scripted network
 // program: a real archive and SHA256SUMS served over local HTTP (the developer override), whose binary is a small Node
 // script speaking the program's protocol (JSON lines on stdin/stdout, a `ready` event first; README of
 // AutoByteus/autobyteus-network). Every sign-in link and auth key here is made up.
@@ -119,7 +119,7 @@ test('a placeholder pin (fixture: the package with its pins set back to not-rele
   const progress = []
   const fetched = recordFetch()
   try {
-    await assert.rejects(module.default.install(ctxOf([], progress)), /The network program 0\.1\.0 is not released yet, so Private Network cannot be installed\. Nothing was downloaded\./)
+    await assert.rejects(module.default.install(ctxOf([], progress)), /The network program 0\.1\.0 is not released yet, so Tailscale cannot be installed\. Nothing was downloaded\./)
   } finally { fetched.restore() }
   assert.deepEqual(fetched.urls, [])
   assert.deepEqual(progress, [])
@@ -145,21 +145,21 @@ test('a download that does not match its checksum installs nothing', async () =>
 test('start runs the program with its state, the node\'s caller socket and port 8000; the card says the approved text for each state', async () => {
   await part.install(ctxOf())
   // CR-T5-005: installed and not started (Off): the app's approved wording, not "starting".
-  assert.deepEqual(await part.status(ctxOf()), { ready: false, message: 'Private Network is installed but turned off on this node.' })
+  assert.deepEqual(await part.status(ctxOf()), { ready: false, message: 'Tailscale is installed but turned off on this node.' })
   await part.start(ctxOf())
   const [args] = await programCalls()
   const parsed = JSON.parse(args.slice('args '.length))
   assert.deepEqual([parsed[0], parsed[1], parsed[4], parsed[5], parsed[6], parsed[7]],
     ['--state-dir', path.join(ctxOf().dir, 'state'), '--caller-socket', '/tmp/made-up-caller.sock', '--listen-port', '8000'])
   const card = async (state) => { await fs.writeFile(process.env.FAKE_PROGRAM_STATE, state); return part.status(ctxOf()) }
-  assert.deepEqual(await card('notJoined'), { ready: false, message: 'Not on your private network yet. Sign in with Tailscale below.' })
+  assert.deepEqual(await card('notJoined'), { ready: false, message: 'Not on your Tailscale network yet. Sign in with Tailscale below.' })
   assert.deepEqual(await card('waitingApproval'), { ready: false, message: 'Waiting for approval in your Tailscale admin console.' })
   assert.deepEqual(await card('expired'), { ready: false, message: 'Your Tailscale sign-in expired. Sign in again.' })
   assert.deepEqual(await card('signedOut'), { ready: false, message: 'Signed out of Tailscale. Sign in again.' })
   assert.deepEqual(await card('unreachable'), { ready: false, message: 'Tailscale can’t be reached from this computer. Trying again by itself.' })
-  assert.deepEqual(await card('joined'), { ready: true, message: 'Connected to your private network as home-mac.' })
+  assert.deepEqual(await card('joined'), { ready: true, message: 'Connected to your Tailscale network as home-mac.' })
   const status = await part.actions.status(ctxOf())
-  assert.deepEqual(status, { state: 'joined', machine: { name: 'home-mac', ip: '100.88.10.10', id: 'nMe', account: 'alex@example.com' }, message: 'Connected to your private network as home-mac.' })
+  assert.deepEqual(status, { state: 'joined', machine: { name: 'home-mac', ip: '100.88.10.10', id: 'nMe', account: 'alex@example.com' }, message: 'Connected to your Tailscale network as home-mac.' })
   assert.equal((await part.actions.machines(ctxOf()))[0].id, 'nStudio')
   assert.deepEqual(await part.actions.relay(ctxOf()), { port: 41234, credential: 'made-up-relay-credential' })
 })
@@ -175,7 +175,7 @@ test('sign-in links and auth keys reach the page and the program, never the log'
   const joined = await part.actions.useAuthKey(ctxOf(logs), { json: { key: GOOD_KEY } })
   assert.equal(joined.state, 'joined')
   const left = await part.actions.leave(ctxOf(logs))
-  assert.deepEqual(left, { state: 'notJoined', message: 'Not on your private network yet. Sign in with Tailscale below.',
+  assert.deepEqual(left, { state: 'notJoined', message: 'Not on your Tailscale network yet. Sign in with Tailscale below.',
     lastMachine: { name: 'home-mac', ip: '100.88.10.10', account: 'alex@example.com' } })
   const text = logs.join('\n')
   assert.ok(!text.includes('login.tailscale.com') && !text.includes('tskey-'), text)
@@ -188,7 +188,7 @@ test('a program that stops is started again with its state; what it printed is l
   await part.install(ctxOf(logs))
   await assert.rejects(part.start(ctxOf(logs)))
   await waitFor(async () => (await programCalls()).filter((line) => line.startsWith('args ')).length === 2)
-  await waitFor(async () => (await part.status(ctxOf())).message === 'Not on your private network yet. Sign in with Tailscale below.')
+  await waitFor(async () => (await part.status(ctxOf())).message === 'Not on your Tailscale network yet. Sign in with Tailscale below.')
   const crash = logs.find((line) => line.startsWith('program stopped unexpectedly (exit 3)'))
   assert.ok(crash, logs.join('\n'))
   assert.equal(crash, 'program stopped unexpectedly (exit 3): visit <link> with <auth key>')
@@ -203,8 +203,8 @@ test('a stop during start leaves no program running; without the node\'s socket 
   await starting.catch(() => undefined)
   await new Promise((r) => setTimeout(r, 200))
   // CR-T5-005: the stop won: off, not "starting" (the app's approved wording for an installed extension that is off).
-  assert.deepEqual(await part.status(ctxOf()), { ready: false, message: 'Private Network is installed but turned off on this node.' })
-  await assert.rejects(part.start(ctxOf([], [], null)), /does not give Private Network its connection socket\. Update AutoByteus\./)
+  assert.deepEqual(await part.status(ctxOf()), { ready: false, message: 'Tailscale is installed but turned off on this node.' })
+  await assert.rejects(part.start(ctxOf([], [], null)), /does not give Tailscale its connection socket\. Update AutoByteus\./)
 })
 
 test('the Windows archive: the binary is read from a .zip, stored or deflated', async () => {
@@ -309,3 +309,24 @@ test('the open page follows the network while joined: a machine that joins appea
   assert.ok(intervals.filter((t) => !t.cleared).length === 1, 'still one interval')
 })
 
+
+test('autobyteus-737: an update with the same program version keeps the program and the tailnet state, and downloads nothing', async () => {
+  delete process.env.AUTOBYTEUS_PRIVATE_NETWORK_PROGRAM_URL
+  const module = await load()
+  // The data folder an installed 1.0.0 left (ctx.dir survives an update): its program, the record of it, and state/.
+  const dir = path.join(root, 'same-program-update', 'data')
+  await fs.mkdir(path.join(dir, 'program'), { recursive: true })
+  await fs.mkdir(path.join(dir, 'state'), { recursive: true })
+  await fs.writeFile(path.join(dir, 'program', 'autobyteus-network'), 'made-up program bytes')
+  await fs.writeFile(path.join(dir, 'installation.json'), JSON.stringify({ programVersion: module.PROGRAM_VERSION, binary: 'autobyteus-network' }))
+  await fs.writeFile(path.join(dir, 'state', 'tailscaled.state'), 'made-up tailnet membership')
+  const logs = []
+  const fetched = recordFetch()
+  try {
+    await module.default.install({ ...ctxOf(logs), dir })
+  } finally { fetched.restore() }
+  assert.deepEqual(fetched.urls, [])
+  assert.equal(await fs.readFile(path.join(dir, 'state', 'tailscaled.state'), 'utf8'), 'made-up tailnet membership')
+  assert.equal(await fs.readFile(path.join(dir, 'program', 'autobyteus-network'), 'utf8'), 'made-up program bytes')
+  assert.ok(logs.includes(`install: network program ${module.PROGRAM_VERSION} already here; kept`))
+})

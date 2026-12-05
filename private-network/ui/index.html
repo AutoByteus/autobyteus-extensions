@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Private Network</title>
+<title>Tailscale</title>
 <style>
 *{box-sizing:border-box}
 html,body{margin:0;background:transparent}
@@ -104,28 +104,28 @@ ZH = {
   'Make a one-time key without tags in the Tailscale admin console under Settings → Keys. A machine joined with a tagged key belongs to the tag, not to you.': '在 Tailscale 管理控制台的“Settings → Keys”中生成一个不带标签的一次性密钥。用带标签的密钥加入的机器属于该标签，而不属于你。',
   'Sign in instead': '改为登录', 'Sign in with Tailscale': '使用 Tailscale 登录', 'Use an auth key instead': '改用认证密钥',
   'Opens Tailscale’s sign-in page in your browser. Sign in with the account your other machines use.': '在浏览器中打开 Tailscale 的登录页面。请使用你其他机器所用的账号登录。',
-  'Join your private network': '加入你的私有网络',
+  'Join your Tailscale network': '加入你的 Tailscale 网络',
   'This node joins your tailnet as a machine of its own. Only AutoByteus uses the connection: nothing else on this computer changes, and AutoByteus is never opened to the internet.': '此节点作为一台独立的机器加入你的 tailnet。只有 AutoByteus 使用该连接：这台电脑上的其他内容不会改变，AutoByteus 也永远不会暴露到互联网。',
   'shared with you': '与你共享', 'tag': '标签', 'This machine': '这台机器', 'Online': '在线', 'Offline': '离线', 'Blocked by access rules': '被访问规则阻止',
   'Your Tailscale sign-in expired.': '你的 Tailscale 登录已过期。', 'Signed out of Tailscale.': '已从 Tailscale 退出登录。', 'Sign in again': '重新登录',
   'Tailscale can’t be reached.': '无法连接 Tailscale。', 'This computer may be offline. Nodes already connected keep working for a while.': '这台电脑可能已离线。已连接的节点还能继续工作一段时间。',
   'Trying again…': '正在重试…', 'Your tailnet’s access rules block AutoByteus.': '你的 tailnet 访问规则阻止了 AutoByteus。',
   'My machines': '我的机器', 'Name': '名称', 'Private address': '私有地址', 'Added by': '添加者', 'State': '状态', 'you': '你',
-  'Every machine on your private network, AutoByteus or not. Your AutoByteus nodes among them are in Manage Nodes. A machine added with a tagged key belongs to its tag and never counts as yours; a shared machine is someone else’s.': '你私有网络上的每一台机器，无论是否运行 AutoByteus。其中你的 AutoByteus 节点在“管理节点”中。用带标签的密钥添加的机器属于该标签，永远不算作你的；共享的机器属于别人。',
-  'Leave this private network': '离开这个私有网络', 'Leave this private network?': '离开这个私有网络？', 'Leave': '离开',
-  'Its pairings over the private network stop working. After it joins again, pair those nodes again.': '它通过私有网络建立的配对将停止工作。重新加入后，请重新配对这些节点。',
+  'Every machine on your Tailscale network, AutoByteus or not. Your AutoByteus nodes among them are in Manage Nodes. A machine added with a tagged key belongs to its tag and never counts as yours; a shared machine is someone else’s.': '你 Tailscale 网络上的每一台机器，无论是否运行 AutoByteus。其中你的 AutoByteus 节点在“管理节点”中。用带标签的密钥添加的机器属于该标签，永远不算作你的；共享的机器属于别人。',
+  'Leave your Tailscale network': '离开你的 Tailscale 网络', 'Leave your Tailscale network?': '离开你的 Tailscale 网络？', 'Leave': '离开',
+  'Its pairings over Tailscale stop working. After it joins again, pair those nodes again.': '它通过 Tailscale 网络建立的配对将停止工作。重新加入后，请重新配对这些节点。',
 };
 ZH_PATTERNS = [
   [/^Your tailnet approves new machines by hand: an admin approves (.+) under Machines\. This page continues by itself\.$/, '你的 tailnet 需要手动批准新机器：管理员需在“Machines”中批准 $1。此页面会自动继续。'],
   [/^(.+) can’t reach your other machines, and they can’t reach it\. To keep it signed in, turn off key expiry for (.+) in the Tailscale admin console\.$/, '$1 无法访问你的其他机器，其他机器也无法访问它。要让它保持登录，请在 Tailscale 管理控制台中为 $2 关闭密钥过期。'],
-  [/^(.+) was signed out or removed in your Tailscale admin console, so it is not on your private network\.$/, '$1 已在你的 Tailscale 管理控制台中被退出登录或移除，因此不在你的私有网络上。'],
+  [/^(.+) was signed out or removed in your Tailscale admin console, so it is not on your Tailscale network\.$/, '$1 已在你的 Tailscale 管理控制台中被退出登录或移除，因此不在你的 Tailscale 网络上。'],
   [/^(.+) (is|are) online, but this node can’t reach AutoByteus on (it|them)\. In the Tailscale admin console, under Access controls, let your machines reach each other\.$/, '$1 在线，但此节点无法访问其上的 AutoByteus。请在 Tailscale 管理控制台的“Access controls”中允许你的机器互相访问。'],
   [/^(.+) signs out of your tailnet\.$/, '$1 将退出你的 tailnet。'],
   [/^It stays listed in your Tailscale admin console until you remove it there\.$/, '它会一直列在你的 Tailscale 管理控制台中，直到你在那里移除它。'],
 ];
 
-// Private Network's page (AutoByteus extension contract §5; autobyteus-661, Product spec private-network-661 VIS-P1-*):
-// Tailscale only. It talks to Private Network's own actions through the message bridge, and asks AutoByteus to open
+// The Tailscale extension's page (id `private-network`; AutoByteus extension contract §5; autobyteus-661, Product spec private-network-661 VIS-P1-*):
+// It talks to the extension's own actions through the message bridge, and asks AutoByteus to open
 // Tailscale's sign-in link in the owner's browser (`openUrl`). The link and auth keys never leave this page except to
 // the extension; nothing here logs them.
 const root = document.getElementById('root');
@@ -174,7 +174,7 @@ function joinBlock() {
       + '<p class="hint">Make a one-time key without tags in the Tailscale admin console under Settings → Keys. A machine joined with a tagged key belongs to the tag, not to you.</p><div><button class="link" id="tssignin">Sign in instead</button></div></div>'
     : '<div class="field"><div class="row">' + btn('signin', 'Sign in with Tailscale', 'Sign in with Tailscale') + '<button class="link" id="tskey">Use an auth key instead</button></div>'
       + '<p class="hint">Opens Tailscale’s sign-in page in your browser. Sign in with the account your other machines use.</p></div>';
-  return '<div class="field"><h3>Join your private network</h3>'
+  return '<div class="field"><h3>Join your Tailscale network</h3>'
     + '<p class="hint">This node joins your tailnet as a machine of its own. Only AutoByteus uses the connection: nothing else on this computer changes, and AutoByteus is never opened to the internet.</p></div>'
     + body + (error ? '<p class="error" role="alert">' + esc(error) + '</p>' : '');
 }
@@ -183,7 +183,7 @@ function joinBlock() {
 function condition() {
   const me = esc(name());
   if (status.state === 'expired') return '<div class="alert" role="alert"><b>Your Tailscale sign-in expired.</b><span>' + me + ' can’t reach your other machines, and they can’t reach it. To keep it signed in, turn off key expiry for ' + me + ' in the Tailscale admin console.</span><div class="row">' + btn('signin', 'Sign in again', 'Sign in again') + '</div></div>';
-  if (status.state === 'signedOut') return '<div class="alert" role="alert"><b>Signed out of Tailscale.</b><span>' + me + ' was signed out or removed in your Tailscale admin console, so it is not on your private network.</span><div class="row">' + btn('signin', 'Sign in again', 'Sign in again') + '</div></div>';
+  if (status.state === 'signedOut') return '<div class="alert" role="alert"><b>Signed out of Tailscale.</b><span>' + me + ' was signed out or removed in your Tailscale admin console, so it is not on your Tailscale network.</span><div class="row">' + btn('signin', 'Sign in again', 'Sign in again') + '</div></div>';
   if (status.state === 'unreachable') return '<div class="alert" role="alert"><b>Tailscale can’t be reached.</b><span>This computer may be offline. Nodes already connected keep working for a while.</span><span class="retrying"><span class="spin"></span>Trying again…</span></div>';
   return '';
 }
@@ -205,11 +205,11 @@ function joinedBlock() {
     // Signed out or expired: this machine is not on the network, so it has no list of machines to show.
     + (hidden ? '' : '<div><h3>My machines <span class="muted" style="font-weight:400">' + machines.length + '</span></h3>'
       + '<table><thead><tr><th>Name</th><th class="col-addr">Private address</th><th class="col-account">Added by</th><th>State</th></tr></thead><tbody>' + machines.map(machineRow).join('') + '</tbody></table>'
-      + '<p class="hint" style="margin-top:8px">Every machine on your private network, AutoByteus or not. Your AutoByteus nodes among them are in Manage Nodes. A machine added with a tagged key belongs to its tag and never counts as yours; a shared machine is someone else’s.</p></div>');
+      + '<p class="hint" style="margin-top:8px">Every machine on your Tailscale network, AutoByteus or not. Your AutoByteus nodes among them are in Manage Nodes. A machine added with a tagged key belongs to its tag and never counts as yours; a shared machine is someone else’s.</p></div>');
 }
 function leaveBlock() {
-  if (!leaving) return '<div><button class="link danger" id="leave">Leave this private network</button></div>';
-  return '<div class="alert" role="alertdialog" aria-label="Leave"><b>Leave this private network?</b><span>' + esc(name()) + ' signs out of your tailnet. Its pairings over the private network stop working. After it joins again, pair those nodes again.</span>'
+  if (!leaving) return '<div><button class="link danger" id="leave">Leave your Tailscale network</button></div>';
+  return '<div class="alert" role="alertdialog" aria-label="Leave"><b>Leave your Tailscale network?</b><span>' + esc(name()) + ' signs out of your tailnet. Its pairings over Tailscale stop working. After it joins again, pair those nodes again.</span>'
     + (['expired', 'signedOut', 'unreachable'].includes(status.state) ? '<span>It stays listed in your Tailscale admin console until you remove it there.</span>' : '')
     + '<div class="row"><button class="danger-btn" id="leaveyes"' + (busy === 'leave' ? ' disabled' : '') + '>' + (busy === 'leave' ? '<span class="spin"></span> ' : '') + 'Leave</button><button class="secondary" id="leaveno">Cancel</button></div></div>';
 }
