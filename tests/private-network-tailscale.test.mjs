@@ -1,7 +1,7 @@
-// The Tailscale extension's server part (id `private-network`, contract §4, `provides: "private-network"`, autobyteus-661) against a scripted network
+// The Tailscale extension's server part (id `private-network-tailscale`, contract §4, `provides: "private-network"`, autobyteus-661) against a scripted network
 // program: a real archive and SHA256SUMS served over local HTTP (the developer override), whose binary is a small Node
 // script speaking the program's protocol (JSON lines on stdin/stdout, a `ready` event first; README of
-// AutoByteus/autobyteus-network). Every sign-in link and auth key here is made up.
+// AutoByteus/autobyteus-tailscale). Every sign-in link and auth key here is made up.
 import assert from 'node:assert/strict'
 import { createHash } from 'node:crypto'
 import fs from 'node:fs/promises'
@@ -27,7 +27,7 @@ const stateFile = process.env.FAKE_PROGRAM_STATE;
 const read = () => { try { return fs.readFileSync(stateFile, 'utf8').trim() } catch { return 'notJoined' } };
 const me = { name: 'home-mac', ip: '100.88.10.10', id: 'nMe', account: 'alex@example.com' };
 const send = (message) => process.stdout.write(JSON.stringify(message) + '\\n');
-setTimeout(() => send({ event: 'ready', result: { version: '0.1.0' } }), 30);
+setTimeout(() => send({ event: 'ready', result: { version: '0.2.0' } }), 30);
 readline.createInterface({ input: process.stdin }).on('line', (line) => {
   const { id, action, input } = JSON.parse(line); log('action ' + action);
   const ok = (result) => send({ id, ok: true, result }); const no = (code, message) => send({ id, ok: false, error: { code, message } });
@@ -42,14 +42,14 @@ readline.createInterface({ input: process.stdin }).on('line', (line) => {
 `
 
 const platform = `${process.platform}-${process.arch === 'x64' ? 'x64' : process.arch}`
-const binary = process.platform === 'win32' ? 'autobyteus-network.exe' : 'autobyteus-network'
-const archiveName = `autobyteus-network-0.1.0-${platform}.${process.platform === 'win32' ? 'zip' : 'tar.gz'}`
+const binary = process.platform === 'win32' ? 'autobyteus-tailscale.exe' : 'autobyteus-tailscale'
+const archiveName = `autobyteus-tailscale-0.2.0-${platform}.${process.platform === 'win32' ? 'zip' : 'tar.gz'}`
 const archive = packTarGz([{ name: binary, data: Buffer.from(PROGRAM), mode: 0o755 }, { name: 'README.md', data: Buffer.from('readme') }])
 const sha = (bytes) => createHash('sha256').update(bytes).digest('hex')
 let server, base, root, programLog, part, n = 0, sums
 const ctxOf = (logs = [], progress = [], privateNetwork = { callerSocketPath: '/tmp/made-up-caller.sock', nodePort: 29695 }) =>
-  ({ dir: path.join(root, 'private-network', 'data'), platform, log: (line) => logs.push(line), progress: (p) => progress.push(p), privateNetwork })
-const load = async () => (await import(`${pathToFileURL(path.resolve('private-network/server/index.mjs')).href}?test=${++n}`))
+  ({ dir: path.join(root, 'private-network-tailscale', 'data'), platform, log: (line) => logs.push(line), progress: (p) => progress.push(p), privateNetwork })
+const load = async () => (await import(`${pathToFileURL(path.resolve('private-network-tailscale/server/index.mjs')).href}?test=${++n}`))
 const programCalls = async () => (await fs.readFile(programLog, 'utf8').catch(() => '')).split('\n').filter(Boolean)
 const waitFor = async (fn, ms = 5000) => { const end = Date.now() + ms; while (Date.now() < end) { if (await fn()) return; await new Promise((r) => setTimeout(r, 25)) } throw new Error('timed out') }
 
@@ -64,20 +64,20 @@ before(async () => {
 })
 after(() => server.close())
 beforeEach(async () => {
-  root = await fs.mkdtemp(path.join(os.tmpdir(), 'private-network-test-'))
+  root = await fs.mkdtemp(path.join(os.tmpdir(), 'private-network-tailscale-test-'))
   programLog = path.join(root, 'program.log')
   process.env.FAKE_PROGRAM_LOG = programLog
   process.env.FAKE_PROGRAM_STATE = path.join(root, 'state.txt')
   delete process.env.FAKE_PROGRAM_CRASH
   sums = `${sha(archive)}  ${archiveName}\n`
-  process.env.AUTOBYTEUS_PRIVATE_NETWORK_PROGRAM_URL = base
+  process.env.AUTOBYTEUS_TAILSCALE_PROGRAM_URL = base
   await fs.mkdir(ctxOf().dir, { recursive: true })
   part = (await load()).default
 })
-afterEach(async () => { await part.stop(ctxOf()); delete process.env.AUTOBYTEUS_PRIVATE_NETWORK_PROGRAM_URL })
+afterEach(async () => { await part.stop(ctxOf()); delete process.env.AUTOBYTEUS_TAILSCALE_PROGRAM_URL })
 
 const PLATFORMS = ['darwin-arm64', 'darwin-x64', 'linux-x64', 'linux-arm64', 'win32-x64']
-const RELEASE = 'https://github.com/AutoByteus/autobyteus-network/releases/download/v0.1.0'
+const RELEASE = 'https://github.com/AutoByteus/autobyteus-tailscale/releases/download/v0.2.0'
 /** Records every fetch and answers 404, so nothing leaves this computer; returns the requested URLs and a restore. */
 const recordFetch = () => {
   const original = globalThis.fetch
@@ -86,16 +86,31 @@ const recordFetch = () => {
   return { urls, restore: () => { globalThis.fetch = original } }
 }
 
-test('the release pin: all five platforms are pinned to v0.1.0, each with a 64-hex SHA-256', async () => {
+/**
+ * The package as it will be once the program is released (autobyteus-737): its own source with each placeholder pin
+ * filled with a made-up SHA-256, so the release path (URL, same-version detection) can be tested before the release.
+ */
+const loadPinned = async () => {
+  const source = await fs.readFile(path.resolve('private-network-tailscale/server/index.mjs'), 'utf8')
+  let replaced = 0
+  const fixtureSource = source.replace(/('(?:darwin-arm64|darwin-x64|linux-x64|linux-arm64|win32-x64)'): 'not-released-yet'/g, (_, key) => { replaced += 1; return `${key}: '${'0'.repeat(64)}'` })
+  assert.equal(replaced, PLATFORMS.length, 'the fixture fills every placeholder pin')
+  const fixture = path.join(root, `pinned-${++n}`, 'index.mjs')
+  await fs.mkdir(path.dirname(fixture), { recursive: true })
+  await fs.writeFile(fixture, fixtureSource)
+  return import(pathToFileURL(fixture).href)
+}
+
+test('the release pin: all five platforms at v0.2.0 of AutoByteus/autobyteus-tailscale, each a placeholder until that release', async () => {
   const module = await load()
-  assert.equal(module.PROGRAM_VERSION, '0.1.0')
+  assert.equal(module.PROGRAM_VERSION, '0.2.0')
   assert.deepEqual(Object.keys(module.PROGRAM_SHA256).sort(), [...PLATFORMS].sort())
-  for (const platformName of PLATFORMS) assert.match(module.PROGRAM_SHA256[platformName], /^[0-9a-f]{64}$/, platformName)
+  for (const platformName of PLATFORMS) assert.equal(module.PROGRAM_SHA256[platformName], 'not-released-yet', platformName)
 })
 
 test('without an override, install downloads the pinned release\'s archive for its platform (the release URL and file name)', { skip: !PLATFORMS.includes(platform) }, async () => {
-  delete process.env.AUTOBYTEUS_PRIVATE_NETWORK_PROGRAM_URL
-  const module = await load()
+  delete process.env.AUTOBYTEUS_TAILSCALE_PROGRAM_URL
+  const module = await loadPinned()
   const fetched = recordFetch()
   try {
     await assert.rejects(module.default.install(ctxOf()), /Could not download the network program: HTTP 404\./)
@@ -104,22 +119,14 @@ test('without an override, install downloads the pinned release\'s archive for i
   await assert.rejects(fs.access(path.join(ctxOf().dir, 'installation.json')))
 })
 
-test('a placeholder pin (fixture: the package with its pins set back to not-released) refuses install clearly and downloads nothing', async () => {
-  delete process.env.AUTOBYTEUS_PRIVATE_NETWORK_PROGRAM_URL
-  // The real package is pinned; the fixture is its own source with each pin replaced by the placeholder it had before.
-  const source = await fs.readFile(path.resolve('private-network/server/index.mjs'), 'utf8')
-  let replaced = 0
-  const fixtureSource = source.replace(/('(?:darwin-arm64|darwin-x64|linux-x64|linux-arm64|win32-x64)'): '[0-9a-f]{64}'/g, (_, key) => { replaced += 1; return `${key}: 'not-released-yet'` })
-  assert.equal(replaced, PLATFORMS.length, 'the fixture sets every pin back to the placeholder')
-  const fixture = path.join(root, 'placeholder-pin', 'index.mjs')
-  await fs.mkdir(path.dirname(fixture), { recursive: true })
-  await fs.writeFile(fixture, fixtureSource)
-  const module = await import(pathToFileURL(fixture).href)
-  assert.ok(Object.values(module.PROGRAM_SHA256).every((value) => !/^[0-9a-f]{64}$/.test(value)), 'no pin in the fixture')
+test('the placeholder pins (the package until the program release) refuse install clearly and download nothing', async () => {
+  delete process.env.AUTOBYTEUS_TAILSCALE_PROGRAM_URL
+  const module = await load()
+  assert.ok(Object.values(module.PROGRAM_SHA256).every((value) => !/^[0-9a-f]{64}$/.test(value)), 'no pin yet')
   const progress = []
   const fetched = recordFetch()
   try {
-    await assert.rejects(module.default.install(ctxOf([], progress)), /The network program 0\.1\.0 is not released yet, so Tailscale cannot be installed\. Nothing was downloaded\./)
+    await assert.rejects(module.default.install(ctxOf([], progress)), /The network program 0\.2\.0 is not released yet, so Tailscale cannot be installed\. Nothing was downloaded\./)
   } finally { fetched.restore() }
   assert.deepEqual(fetched.urls, [])
   assert.deepEqual(progress, [])
@@ -131,7 +138,7 @@ test('install from a developer folder: SHA256SUMS, a download with its percent, 
   await part.install(ctxOf([], progress))
   assert.ok(progress.some((p) => /^Downloading the network program · \d+ of \d+ MB$/.test(p.message) && p.percent === 100), JSON.stringify(progress))
   assert.deepEqual(progress.at(-1), { message: 'Checking the network program', percent: null })
-  assert.deepEqual(JSON.parse(await fs.readFile(path.join(ctxOf().dir, 'installation.json'), 'utf8')), { programVersion: '0.1.0', binary })
+  assert.deepEqual(JSON.parse(await fs.readFile(path.join(ctxOf().dir, 'installation.json'), 'utf8')), { programVersion: '0.2.0', binary })
   assert.deepEqual(await fs.readdir(path.join(ctxOf().dir, 'program')), [binary])
   if (process.platform !== 'win32') assert.equal((await fs.stat(path.join(ctxOf().dir, 'program', binary))).mode & 0o111, 0o111)
 })
@@ -221,8 +228,8 @@ test('the Windows archive: the binary is read from a .zip, stored or deflated', 
     const end = Buffer.alloc(22); end.writeUInt32LE(0x06054b50, 0); end.writeUInt16LE(entries.length, 8); end.writeUInt16LE(entries.length, 10); end.writeUInt32LE(directory.length, 12); end.writeUInt32LE(offset, 16)
     return Buffer.concat([...locals, directory, end])
   }
-  const bytes = zip([{ name: 'README.md', data: Buffer.from('readme'), method: 0 }, { name: 'autobyteus-network.exe', data: Buffer.from('MZ program bytes'.repeat(20)), method: 8 }])
-  assert.equal(fileFromZip(bytes, 'autobyteus-network.exe').toString(), 'MZ program bytes'.repeat(20))
+  const bytes = zip([{ name: 'README.md', data: Buffer.from('readme'), method: 0 }, { name: 'autobyteus-tailscale.exe', data: Buffer.from('MZ program bytes'.repeat(20)), method: 8 }])
+  assert.equal(fileFromZip(bytes, 'autobyteus-tailscale.exe').toString(), 'MZ program bytes'.repeat(20))
   assert.equal(fileFromZip(bytes, 'README.md').toString(), 'readme')
   assert.equal(fileFromZip(bytes, 'missing'), null)
 })
@@ -230,8 +237,8 @@ test('the Windows archive: the binary is read from a .zip, stored or deflated', 
 test('the package packs with the contract layout; it provides the private-network role on every node', async () => {
   const { packExtension } = await import('../scripts/pack.mjs')
   const { readTarGz } = await import('../scripts/lib/tar-gz.mjs')
-  const out = await fs.mkdtemp(path.join(os.tmpdir(), 'private-network-pack-'))
-  const packed = await packExtension('private-network', { outDir: out })
+  const out = await fs.mkdtemp(path.join(os.tmpdir(), 'private-network-tailscale-pack-'))
+  const packed = await packExtension('private-network-tailscale', { outDir: out })
   const files = readTarGz(await fs.readFile(packed.file))
   assert.deepEqual([...files.keys()].sort(), ['extension.json', 'server/index.mjs', 'ui/index.html'])
   const description = JSON.parse(files.get('extension.json'))
@@ -241,7 +248,7 @@ test('the package packs with the contract layout; it provides the private-networ
 })
 
 test('the page sends the sign-in link only to AutoByteus as openUrl, and logs nothing', async () => {
-  const page = await fs.readFile(path.resolve('private-network/ui/index.html'), 'utf8')
+  const page = await fs.readFile(path.resolve('private-network-tailscale/ui/index.html'), 'utf8')
   assert.ok(page.includes("parent.postMessage({ openUrl: loginUrl }, '*')"))
   assert.ok(!/console\.(log|info|warn|error)/.test(page), 'the page logs nothing')
   for (const call of ['status', 'machines', 'signIn', 'useAuthKey', 'leave']) assert.ok(page.includes(`call('${call}'`), call)
@@ -251,7 +258,7 @@ test('the page sends the sign-in link only to AutoByteus as openUrl, and logs no
 // timers the test drives): a machine that joins while the page is open appears without reopening it.
 test('the open page follows the network while joined: a machine that joins appears; a hidden page waits, then refreshes when shown', async () => {
   const { runInNewContext } = await import('node:vm')
-  const html = await fs.readFile(path.resolve('private-network/ui/index.html'), 'utf8')
+  const html = await fs.readFile(path.resolve('private-network-tailscale/ui/index.html'), 'utf8')
   const script = html.slice(html.indexOf('<script>') + '<script>'.length, html.lastIndexOf('</script>'))
   const machine = (name, ip, online = true) => ({ name, ip, id: `n-${name}`, account: 'alex@example.com', sharedBy: null, online })
   let machines = [machine('studio', '100.88.20.20')]
@@ -311,14 +318,14 @@ test('the open page follows the network while joined: a machine that joins appea
 
 
 test('autobyteus-737: an update with the same program version keeps the program and the tailnet state, and downloads nothing', async () => {
-  delete process.env.AUTOBYTEUS_PRIVATE_NETWORK_PROGRAM_URL
-  const module = await load()
-  // The data folder an installed 1.0.0 left (ctx.dir survives an update): its program, the record of it, and state/.
+  delete process.env.AUTOBYTEUS_TAILSCALE_PROGRAM_URL
+  const module = await loadPinned()
+  // The data folder an installed package left (ctx.dir survives an update): its program, the record of it, and state/.
   const dir = path.join(root, 'same-program-update', 'data')
   await fs.mkdir(path.join(dir, 'program'), { recursive: true })
   await fs.mkdir(path.join(dir, 'state'), { recursive: true })
-  await fs.writeFile(path.join(dir, 'program', 'autobyteus-network'), 'made-up program bytes')
-  await fs.writeFile(path.join(dir, 'installation.json'), JSON.stringify({ programVersion: module.PROGRAM_VERSION, binary: 'autobyteus-network' }))
+  await fs.writeFile(path.join(dir, 'program', 'autobyteus-tailscale'), 'made-up program bytes')
+  await fs.writeFile(path.join(dir, 'installation.json'), JSON.stringify({ programVersion: module.PROGRAM_VERSION, binary: 'autobyteus-tailscale' }))
   await fs.writeFile(path.join(dir, 'state', 'tailscaled.state'), 'made-up tailnet membership')
   const logs = []
   const fetched = recordFetch()
@@ -327,6 +334,22 @@ test('autobyteus-737: an update with the same program version keeps the program 
   } finally { fetched.restore() }
   assert.deepEqual(fetched.urls, [])
   assert.equal(await fs.readFile(path.join(dir, 'state', 'tailscaled.state'), 'utf8'), 'made-up tailnet membership')
-  assert.equal(await fs.readFile(path.join(dir, 'program', 'autobyteus-network'), 'utf8'), 'made-up program bytes')
+  assert.equal(await fs.readFile(path.join(dir, 'program', 'autobyteus-tailscale'), 'utf8'), 'made-up program bytes')
   assert.ok(logs.includes(`install: network program ${module.PROGRAM_VERSION} already here; kept`))
 })
+
+test('autobyteus-737 AC-016: the update from 1.0.0 downloads the renamed program 0.2.0, replaces autobyteus-network and keeps state/', async () => {
+  // The data folder 1.0.0 left: program 0.1.0 as autobyteus-network, its record, and the tailnet membership.
+  const dir = path.join(root, 'update-from-1.0.0', 'data')
+  await fs.mkdir(path.join(dir, 'program'), { recursive: true })
+  await fs.mkdir(path.join(dir, 'state'), { recursive: true })
+  await fs.writeFile(path.join(dir, 'program', 'autobyteus-network'), 'the 0.1.0 program')
+  await fs.writeFile(path.join(dir, 'installation.json'), JSON.stringify({ programVersion: '0.1.0', binary: 'autobyteus-network' }))
+  await fs.writeFile(path.join(dir, 'state', 'tailscaled.state'), 'made-up tailnet membership')
+  // The renamed program 0.2.0 from the developer folder (this test's scripted program), as the release will serve it.
+  await part.install({ ...ctxOf(), dir })
+  assert.deepEqual(await fs.readdir(path.join(dir, 'program')), [binary])
+  assert.deepEqual(JSON.parse(await fs.readFile(path.join(dir, 'installation.json'), 'utf8')), { programVersion: '0.2.0', binary })
+  assert.equal(await fs.readFile(path.join(dir, 'state', 'tailscaled.state'), 'utf8'), 'made-up tailnet membership')
+})
+

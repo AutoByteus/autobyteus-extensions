@@ -1,13 +1,13 @@
-// The Tailscale extension's server part (id `private-network`; AutoByteus extension contract, version 1, §4;
+// The Tailscale extension's server part (id `private-network-tailscale`; AutoByteus extension contract, version 1, §4;
 // `provides: "private-network"`, autobyteus-661, named Tailscale by autobyteus-737).
 //
-// It installs the AutoByteus Network program (`AutoByteus/autobyteus-network`, Tailscale's tsnet: this node joins the
+// It installs the AutoByteus Tailscale program (`AutoByteus/autobyteus-tailscale`, formerly `autobyteus-network`; Tailscale's tsnet: this node joins the
 // owner's tailnet as a machine of its own, in userspace, nothing else on the computer changes) into ctx.dir, runs it
 // while the extension is on, and answers the private-network role for the node and its own page. One self-contained
 // module: Node built-ins only.
 //
 // ctx.dir holds:
-//   program/          the program binary (`autobyteus-network`, `.exe` on Windows)
+//   program/          the program binary (`autobyteus-tailscale`, `.exe` on Windows; 1.0.0 installed `autobyteus-network`)
 //   state/            the program's membership (Tailscale's state and membership.json): kept across updates
 //   installation.json { programVersion, binary }
 //   last-machine.json the machine this node last joined as { name, ip, account }
@@ -21,20 +21,21 @@ import path from 'node:path'
 import { gunzipSync, inflateRawSync } from 'node:zlib'
 
 /**
- * The pinned program release: each platform's archive SHA-256, copied from the v0.1.0 release's SHA256SUMS (README,
- * Releasing). A pin that is not a SHA-256 (a placeholder) makes every install from the release refuse (never unchecked).
+ * The pinned program release: each platform's archive SHA-256, copied from the v0.2.0 release's SHA256SUMS (README,
+ * Releasing). A pin that is not a SHA-256 (a placeholder) makes every install from the release refuse (never unchecked):
+ * until AutoByteus/autobyteus-tailscale v0.2.0 is released, each pin is a placeholder (autobyteus-737).
  */
-export const PROGRAM_VERSION = '0.1.0'
-const RELEASE_URL = `https://github.com/AutoByteus/autobyteus-network/releases/download/v${PROGRAM_VERSION}`
+export const PROGRAM_VERSION = '0.2.0'
+const RELEASE_URL = `https://github.com/AutoByteus/autobyteus-tailscale/releases/download/v${PROGRAM_VERSION}`
 export const PROGRAM_SHA256 = Object.freeze({
-  'darwin-arm64': 'db79a744ffcbf945cc53f5df7b9bca03d14180fe48e25dfd7f6d709b900b317d',
-  'darwin-x64': '04a3bab82532c2fbf81c3841873ca22e8bcb26cd394fe9817a5f9cf259d6adfe',
-  'linux-x64': 'c90569f64890b520a6daf20dc69b394772884a8049f1c8cecc7309950f2972a4',
-  'linux-arm64': '498e988d18e8e9381fdc5cd0efe94b3c38ee45ee893fd32b9ce67efaaeab8d5f',
-  'win32-x64': '685c033c5f5a6146e0103b16f7d79920d575efc41f5746b943db2a80f951e85e',
+  'darwin-arm64': 'not-released-yet',
+  'darwin-x64': 'not-released-yet',
+  'linux-x64': 'not-released-yet',
+  'linux-arm64': 'not-released-yet',
+  'win32-x64': 'not-released-yet',
 })
 /** An extension developer's own program build: a folder (http(s) URL or local path) with the archives and SHA256SUMS. */
-const PROGRAM_URL_ENV = 'AUTOBYTEUS_PRIVATE_NETWORK_PROGRAM_URL'
+const PROGRAM_URL_ENV = 'AUTOBYTEUS_TAILSCALE_PROGRAM_URL'
 /** The node's private address is http://<private ip>:8000 (the program's listen port). */
 const LISTEN_PORT = 8000
 const READY_TIMEOUT_MS = 20_000
@@ -60,8 +61,8 @@ const paths = (ctx) => ({
   state: path.join(ctx.dir, 'state'),
   installation: path.join(ctx.dir, 'installation.json'),
 })
-const binaryName = (platform) => (platform.startsWith('win32') ? 'autobyteus-network.exe' : 'autobyteus-network')
-const archiveName = (version, platform) => `autobyteus-network-${version}-${platform}.${platform.startsWith('win32') ? 'zip' : 'tar.gz'}`
+const binaryName = (platform) => (platform.startsWith('win32') ? 'autobyteus-tailscale.exe' : 'autobyteus-tailscale')
+const archiveName = (version, platform) => `autobyteus-tailscale-${version}-${platform}.${platform.startsWith('win32') ? 'zip' : 'tar.gz'}`
 const exists = (file) => fs.access(file).then(() => true, () => false)
 /** Removes anything that could be a sign-in link or an auth key from a line the program wrote. */
 export const redact = (line) => String(line).replace(/https?:\/\/\S+/g, '<link>').replace(/tskey-[A-Za-z0-9_-]+/g, '<auth key>')
@@ -102,7 +103,7 @@ async function programSource(platform) {
   const override = process.env[PROGRAM_URL_ENV]?.trim()
   if (override) {
     const sums = (await fetchBytes(joinLocation(override, 'SHA256SUMS'))).toString('utf8')
-    const pattern = new RegExp(`^([0-9a-f]{64})\\s+\\*?(autobyteus-network-([^\\s]+)-${platform.replace('-', '\\-')}\\.(?:tar\\.gz|zip))$`)
+    const pattern = new RegExp(`^([0-9a-f]{64})\\s+\\*?(autobyteus-tailscale-([^\\s]+)-${platform.replace('-', '\\-')}\\.(?:tar\\.gz|zip))$`)
     for (const line of sums.split('\n')) {
       const match = pattern.exec(line.trim())
       if (match) return { location: joinLocation(override, match[2]), sha256: match[1], version: match[3], fileName: match[2] }

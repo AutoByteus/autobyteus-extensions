@@ -1,8 +1,8 @@
 {
-  "id": "private-network",
+  "id": "private-network-tailscale",
   "name": "Tailscale",
   "description": "Connect your AutoByteus nodes through your Tailscale account. This computer needs no Tailscale app: AutoByteus joins as a machine of its own. AutoByteus is never opened to the internet. Needs no administrator password; downloads about 30 MB on install.",
-  "version": "1.0.1",
+  "version": "1.1.0",
   "contractVersion": 1,
   "offeredOn": "every-node",
   "provides": "private-network",

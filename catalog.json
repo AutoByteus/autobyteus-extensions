@@ -23,10 +23,10 @@
       "sha256": "57e0a541be18f3af12b0b18c177dfe98f29b63952dfed5dcef8903670a8caf8d"
     },
     {
-      "id": "private-network",
+      "id": "private-network-tailscale",
       "name": "Tailscale",
       "description": "Connect your AutoByteus nodes through your Tailscale account. This computer needs no Tailscale app: AutoByteus joins as a machine of its own. AutoByteus is never opened to the internet. Needs no administrator password; downloads about 30 MB on install.",
-      "version": "1.0.1",
+      "version": "1.1.0",
       "contractVersion": 1,
       "offeredOn": "every-node",
       "provides": "private-network",
@@ -43,7 +43,7 @@
           "description": "通过你的 Tailscale 账号连接你的 AutoByteus 节点。这台电脑不需要 Tailscale 应用：AutoByteus 以一台独立的机器加入。AutoByteus 永远不会暴露到互联网。无需管理员密码；安装时下载约 30 MB。"
         }
       },
-      "packageUrl": "https://github.com/AutoByteus/autobyteus-extensions/releases/download/private-network-v1.0.1/private-network-1.0.1.tar.gz",
+      "packageUrl": "https://github.com/AutoByteus/autobyteus-extensions/releases/download/private-network-tailscale-v1.1.0/private-network-tailscale-1.1.0.tar.gz",
       "sha256": "not-released-yet"
     }
   ]
