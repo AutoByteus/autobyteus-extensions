@@ -22,17 +22,17 @@ import { gunzipSync, inflateRawSync } from 'node:zlib'
 
 /**
  * The pinned program release: each platform's archive SHA-256, copied from the v0.2.0 release's SHA256SUMS (README,
- * Releasing). A pin that is not a SHA-256 (a placeholder) makes every install from the release refuse (never unchecked):
- * until AutoByteus/autobyteus-tailscale v0.2.0 is released, each pin is a placeholder (autobyteus-737).
+ * Releasing). A pin that is not a SHA-256 (a placeholder) makes every install from the release refuse (never unchecked);
+ * a package is never released with one.
  */
 export const PROGRAM_VERSION = '0.2.0'
 const RELEASE_URL = `https://github.com/AutoByteus/autobyteus-tailscale/releases/download/v${PROGRAM_VERSION}`
 export const PROGRAM_SHA256 = Object.freeze({
-  'darwin-arm64': 'not-released-yet',
-  'darwin-x64': 'not-released-yet',
-  'linux-x64': 'not-released-yet',
-  'linux-arm64': 'not-released-yet',
-  'win32-x64': 'not-released-yet',
+  'darwin-arm64': '6fd1fd21766e4b04c0a47ce57dcb373c4d0b473427677a6ba1079348491fa2f4',
+  'darwin-x64': 'c486f9bf54bbc3f9626539e47d15f73a8cee46a43d76cda05d9687483113495d',
+  'linux-x64': 'e8f3c3e4010f8223e5705717f5eafd5c31ff28399ad466e06357bfaafc6d6d66',
+  'linux-arm64': '38728b4fb0a718a108557dc0648195b931962f657debe55ff4687aaeab97359a',
+  'win32-x64': 'e791ab48ea4948a93d176e5aba94acef52745212ae550d9f65f8422f54113d62',
 })
 /** An extension developer's own program build: a folder (http(s) URL or local path) with the archives and SHA256SUMS. */
 const PROGRAM_URL_ENV = 'AUTOBYTEUS_TAILSCALE_PROGRAM_URL'

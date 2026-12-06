@@ -30,7 +30,8 @@ scripts/                pack, check-catalog, sign-catalog
 (`PROGRAM_SHA256`). The values are the released program's checksums, copied from the release's `SHA256SUMS`; an
 install downloads its platform's archive from the release and checks it against its pin. A pin that is not a SHA-256
 (a placeholder) makes every install refuse with "The network program 0.2.0 is not released yet…" before downloading
-anything. Until AutoByteus/autobyteus-tailscale v0.2.0 is released, every pin is a placeholder (the tests prove both).
+anything. A package is never released with a placeholder; the tests prove both: each pin is a SHA-256, and a placeholder
+refuses.
 
 The extension's id was `private-network` up to 1.0.0 (autobyteus-737). AutoByteus moves an installed `private-network`
 to `private-network-tailscale` when it starts (folder, on/off state and membership kept); the 1.1.0 update then

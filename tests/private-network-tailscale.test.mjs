@@ -87,25 +87,28 @@ const recordFetch = () => {
 }
 
 /**
- * The package as it will be once the program is released (autobyteus-737): its own source with each placeholder pin
- * filled with a made-up SHA-256, so the release path (URL, same-version detection) can be tested before the release.
+ * The package's own source with every program pin set to `pin`: a made-up SHA-256 (so the release path, its URL and
+ * same-version detection, is tested without the release's real archive) or the placeholder (so the refusal is tested
+ * after the pins are filled: a placeholder still refuses install). It counts the five pins it set.
  */
-const loadPinned = async () => {
+const loadWithPins = async (pin) => {
   const source = await fs.readFile(path.resolve('private-network-tailscale/server/index.mjs'), 'utf8')
   let replaced = 0
-  const fixtureSource = source.replace(/('(?:darwin-arm64|darwin-x64|linux-x64|linux-arm64|win32-x64)'): 'not-released-yet'/g, (_, key) => { replaced += 1; return `${key}: '${'0'.repeat(64)}'` })
-  assert.equal(replaced, PLATFORMS.length, 'the fixture fills every placeholder pin')
+  const fixtureSource = source.replace(/('(?:darwin-arm64|darwin-x64|linux-x64|linux-arm64|win32-x64)'): '[^']*'/g, (_, key) => { replaced += 1; return `${key}: '${pin}'` })
+  assert.equal(replaced, PLATFORMS.length, 'the fixture sets every pin')
   const fixture = path.join(root, `pinned-${++n}`, 'index.mjs')
   await fs.mkdir(path.dirname(fixture), { recursive: true })
   await fs.writeFile(fixture, fixtureSource)
   return import(pathToFileURL(fixture).href)
 }
+const loadPinned = () => loadWithPins('0'.repeat(64))
+const loadPlaceholders = () => loadWithPins('not-released-yet')
 
-test('the release pin: all five platforms at v0.2.0 of AutoByteus/autobyteus-tailscale, each a placeholder until that release', async () => {
+test('the release pin: all five platforms at v0.2.0 of AutoByteus/autobyteus-tailscale, each the SHA-256 of that release\'s archive', async () => {
   const module = await load()
   assert.equal(module.PROGRAM_VERSION, '0.2.0')
   assert.deepEqual(Object.keys(module.PROGRAM_SHA256).sort(), [...PLATFORMS].sort())
-  for (const platformName of PLATFORMS) assert.equal(module.PROGRAM_SHA256[platformName], 'not-released-yet', platformName)
+  for (const platformName of PLATFORMS) assert.match(module.PROGRAM_SHA256[platformName], /^[0-9a-f]{64}$/, platformName)
 })
 
 test('without an override, install downloads the pinned release\'s archive for its platform (the release URL and file name)', { skip: !PLATFORMS.includes(platform) }, async () => {
@@ -119,10 +122,10 @@ test('without an override, install downloads the pinned release\'s archive for i
   await assert.rejects(fs.access(path.join(ctxOf().dir, 'installation.json')))
 })
 
-test('the placeholder pins (the package until the program release) refuse install clearly and download nothing', async () => {
+test('a placeholder pin (the package before the program release) refuses install clearly and downloads nothing', async () => {
   delete process.env.AUTOBYTEUS_TAILSCALE_PROGRAM_URL
-  const module = await load()
-  assert.ok(Object.values(module.PROGRAM_SHA256).every((value) => !/^[0-9a-f]{64}$/.test(value)), 'no pin yet')
+  const module = await loadPlaceholders()
+  assert.ok(Object.values(module.PROGRAM_SHA256).every((value) => !/^[0-9a-f]{64}$/.test(value)), 'no pin')
   const progress = []
   const fetched = recordFetch()
   try {
