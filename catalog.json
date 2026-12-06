@@ -44,7 +44,7 @@
         }
       },
       "packageUrl": "https://github.com/AutoByteus/autobyteus-extensions/releases/download/private-network-tailscale-v1.1.0/private-network-tailscale-1.1.0.tar.gz",
-      "sha256": "not-released-yet"
+      "sha256": "2a28b43a867b591c4fcadab9855ea3e8ff8bc08a4758bb9432405e5680988f4d"
     }
   ]
 }
