@@ -130,6 +130,18 @@ test('the VPN app disconnects: not ready, the last facts kept; it reconnects on 
   assert.deepEqual(await choice(), { range: '10.77.0.0/24', last: facts(back) }, 'the page shows the new facts')
 })
 
+test('status reads at the same time after the VPN came back on another interface all answer, and leave one choice file', async () => {
+  await part.start(ctx)
+  vpns = [WG]
+  await part.actions.useNetwork(ctx, { json: { address: WG.address } })
+  const back = { ...WG, interface: 'utun9' }
+  vpns = [back]
+  const answers = await Promise.all(Array.from({ length: 8 }, () => part.actions.status(ctx)))
+  for (const answer of answers) assert.equal(answer.state, 'joined')
+  assert.deepEqual(await choice(), { range: '10.77.0.0/24', last: facts(back) })
+  assert.deepEqual((await fs.readdir(ctx.dir)).sort(), ['choice.json'], 'no temporary file is left')
+})
+
 test('a different VPN connected: offered, never used silently', async () => {
   await part.start(ctx)
   vpns = [WG]

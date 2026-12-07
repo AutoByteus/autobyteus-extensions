@@ -12,6 +12,7 @@
 //                 say its network, with `last` (the chosen VPN's address, network and interface when last connected),
 //                 which the page shows while the VPN app is off (VIS-020). Kept while the VPN is disconnected (the
 //                 node uses it again when it reconnects); removed with the extension's folder (REQ-008).
+import { randomUUID } from 'node:crypto'
 import fs from 'node:fs/promises'
 import path from 'node:path'
 
@@ -47,7 +48,8 @@ async function readChoice(ctx) {
 async function writeChoice(ctx, vpn) {
   await fs.mkdir(ctx.dir, { recursive: true })
   const choice = vpn.range ? { range: vpn.range } : { address: vpn.address }
-  const temporary = `${choiceFile(ctx)}.${process.pid}.tmp`
+  // A name of its own per write: two status reads that both record new facts (a renumbered utun) never share one.
+  const temporary = `${choiceFile(ctx)}.${randomUUID()}.tmp`
   await fs.writeFile(temporary, `${JSON.stringify({ ...choice, last: vpn })}\n`)
   await fs.rename(temporary, choiceFile(ctx))
 }
