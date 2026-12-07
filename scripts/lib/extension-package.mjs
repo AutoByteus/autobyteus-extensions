@@ -1,8 +1,10 @@
-// The extension package layout and description rules (AutoByteus extension contract, version 1, §1 and §2).
+// The extension package layout and description rules (AutoByteus extension contract, versions 1 and 2, §1 and §2).
 import fs from 'node:fs/promises'
 import path from 'node:path'
 
-export const DESCRIPTION_FIELDS = ['id', 'name', 'description', 'version', 'contractVersion', 'offeredOn', 'platforms', 'translations']
+export const DESCRIPTION_FIELDS = [
+  'id', 'name', 'description', 'version', 'contractVersion', 'offeredOn', 'provides', 'networkKind', 'needsHostNetwork', 'platforms', 'translations',
+]
 
 /** Checks an `extension.json` the way AutoByteus reads it; returns the description. */
 export function checkDescription(description, where) {
@@ -14,6 +16,13 @@ export function checkDescription(description, where) {
   if (!Number.isInteger(description?.contractVersion)) problems.push('contractVersion')
   if (!['desktop-node', 'every-node'].includes(description?.offeredOn)) problems.push('offeredOn')
   if (!Array.isArray(description?.platforms) || !description.platforms.every((value) => typeof value === 'string')) problems.push('platforms')
+  // Version 2 (autobyteus-736): a routed network provider uses the computer's own VPN; an older AutoByteus cannot run it.
+  if (description?.networkKind !== undefined && (description.networkKind !== 'routed' || description.provides !== 'private-network' || description.contractVersion < 2)) {
+    problems.push('networkKind')
+  }
+  if (description?.needsHostNetwork !== undefined && (typeof description.needsHostNetwork !== 'boolean' || description.contractVersion < 2)) {
+    problems.push('needsHostNetwork')
+  }
   if (problems.length) throw new Error(`${where}: invalid ${problems.join(', ')}`)
   return description
 }

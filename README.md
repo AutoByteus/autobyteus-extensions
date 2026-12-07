@@ -2,8 +2,8 @@
 
 AutoByteus's extensions: optional capabilities a node installs from Settings → Extensions. This repository holds every
 extension's package (one folder per extension) and the catalog AutoByteus trusts. AutoByteus installs only the
-extensions this catalog lists, signed with AutoByteus's catalog key (the extension contract, version 1: AutoByteus's
-`autobyteus-server-ts/docs/modules/extensions.md`).
+extensions this catalog lists, signed with AutoByteus's catalog key (the extension contract, versions 1 and 2:
+AutoByteus's `autobyteus-server-ts/docs/modules/extensions.md`).
 
 Rule for every extension: anything valuable lives in the program it downloads or a service AutoByteus runs, never in
 the package here, which is readable on every computer that installs it.
@@ -23,6 +23,18 @@ scripts/                pack, check-catalog, sign-catalog
 | --- | --- | --- |
 | `voice-input` | the desktop app's own node | the voice runtime (pinned 0.3.2, `AutoByteus/autobyteus-voice-runtime`) and its speech model |
 | Tailscale (`private-network-tailscale`) | every node | the AutoByteus Tailscale program (pinned 0.2.0, `AutoByteus/autobyteus-tailscale`): this node joins the owner's tailnet as a machine of its own; `provides: "private-network"` |
+| Your VPN (`private-network-own-vpn`) | every node not in a container | nothing: it uses the VPN this computer is already on (WireGuard, OpenVPN, …); `provides: "private-network"`, `networkKind: "routed"`, contract version 2 |
+
+### Your VPN (`private-network-own-vpn`): a routed network provider
+
+Contract version 2 (autobyteus-736): `networkKind: "routed"` says the provider uses the computer's own VPN, and
+`needsHostNetwork: true` says a node in a container cannot use it. An older AutoByteus shows "Needs a newer AutoByteus".
+AutoByteus core owns the VPN facts (it reads the interfaces and routes and gives the part `ctx.hostNetwork.vpns()`) and
+does admission, discovery and addressing itself; the part only keeps the owner's choice in `choice.json` (by the VPN's
+network, or by its address when the VPN does not say its network) and answers `status`, `useNetwork` and `stopUsing`.
+Its page shows the facts, the other connected VPNs and Stop using. `scripts/lib/extension-package.mjs` checks that
+`networkKind` and `needsHostNetwork` come only with contract version 2 (and `networkKind` only with the private-network
+role), and the catalog check compares `provides`, `networkKind` and `needsHostNetwork` with the package.
 
 ### Tailscale (`private-network-tailscale`): the program pin and the developer override
 
@@ -45,8 +57,8 @@ already controls that computer.
 
 ## Tests
 
-`npm test` (Node 22, no dependencies): the Voice Input and Tailscale server parts against scripted programs, packing, the
-catalog check and signing.
+`npm test` (Node 22, no dependencies): the Voice Input and Tailscale server parts against scripted programs, the Your VPN
+server part and page against a stand-in for core's host network, packing, the catalog check and signing.
 
 ## Releasing
 
@@ -57,6 +69,10 @@ Nothing is released without the founder's word.
 from that release's `SHA256SUMS` → release the package (`private-network-tailscale-v<version>`) → its catalog entry
 and the catalog. For 1.1.0 (the id change), the AutoByteus app that migrates the id is released first and the catalog
 right after it (autobyteus-737, DEC-737-13). A package whose `PROGRAM_SHA256` still holds placeholders is never released.
+
+**Your VPN's order** (each step on the founder's word): the AutoByteus app that reads contract version 2 (autobyteus-736)
+is released first; then the package (`private-network-own-vpn-v1.0.0`), then its catalog entry: its `extension.json`
+fields (`provides`, `networkKind` and `needsHostNetwork` included) plus `packageUrl` and `sha256` from that release.
 
 1. **A package.** Raise the version in `<id>/extension.json`, merge, then push the tag `<id>-v<version>` (for example
    `voice-input-v1.0.0`). The workflow *Release an extension* tests, packs and publishes `<id>-<version>.tar.gz` and
