@@ -45,6 +45,32 @@
       },
       "packageUrl": "https://github.com/AutoByteus/autobyteus-extensions/releases/download/private-network-tailscale-v1.1.0/private-network-tailscale-1.1.0.tar.gz",
       "sha256": "2a28b43a867b591c4fcadab9855ea3e8ff8bc08a4758bb9432405e5680988f4d"
+    },
+    {
+      "id": "private-network-own-vpn",
+      "name": "Your VPN",
+      "description": "Use the VPN this computer is already on, such as WireGuard or OpenVPN. Your VPN app keeps the connection; AutoByteus only uses it and is never opened to the internet. Nothing to download.",
+      "version": "1.0.0",
+      "contractVersion": 2,
+      "offeredOn": "every-node",
+      "provides": "private-network",
+      "networkKind": "routed",
+      "needsHostNetwork": true,
+      "platforms": [
+        "darwin-arm64",
+        "darwin-x64",
+        "linux-x64",
+        "linux-arm64",
+        "win32-x64"
+      ],
+      "translations": {
+        "zh-CN": {
+          "name": "你的 VPN",
+          "description": "使用这台电脑已经连接的 VPN，例如 WireGuard 或 OpenVPN。连接由你的 VPN 应用保持；AutoByteus 只使用它，永远不会暴露到互联网。无需下载。"
+        }
+      },
+      "packageUrl": "https://github.com/AutoByteus/autobyteus-extensions/releases/download/private-network-own-vpn-v1.0.0/private-network-own-vpn-1.0.0.tar.gz",
+      "sha256": "c1b7414359f38b81eb4a4c61d20710e16e8018ad7cedea071d79c761ceccad37"
     }
   ]
 }
