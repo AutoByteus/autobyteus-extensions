@@ -51,11 +51,21 @@ const PLATFORM = 'darwin-arm64'
 const INSTANCE = 'ce'
 const TOOL_PATH = '/usr/bin:/bin:/usr/sbin:/sbin'
 
+/**
+ * macOS's limit for a Unix socket's path, in bytes with its closing NUL (UNIX_PATH_MAX). Lima refuses an instance whose
+ * longest socket path reaches it (instance.Create, with filenames.LongestSock: `ssh.sock` and a 16-digit suffix), and a
+ * hostSocket that reaches it (limayaml validate). Lima measures the instance folder after resolving symlinks.
+ */
+export const UNIX_PATH_MAX = 104
+const LONGEST_LIMA_SOCKET = 'ssh.sock.1234567890123456'
+
 export const TEXT = Object.freeze({
   running: 'Running',
   stopped: 'Stopped: starts when an agent creates a computer',
   notSetUp: 'Not set up: update it again in Settings → Extensions.',
   noBuild: (platform) => `The Computer Engine has no build for ${platform}.`,
+  pathTooLong: (dir, bytes) => `The Computer Engine cannot run from ${dir}: macOS allows a socket path of at most ${UNIX_PATH_MAX - 1} `
+    + `characters, and the virtual machine's would have ${bytes}. Nothing was downloaded.`,
 })
 
 /** Bounds, in ms: core stops a server part within 5 s (graceful 3 s, then forced). */
@@ -77,6 +87,24 @@ const layout = (dir) => ({
   createYaml: path.join(dir, 'vm.yaml'),
   stamp: path.join(dir, 'engine.json'),
 })
+
+const dockerSocket = (dir) => path.join(layout(dir).instance, 'sock', 'docker.sock')
+
+/**
+ * Refuses a ctx.dir whose machine's sockets would pass macOS's limit, before anything is downloaded or created (CRR-001
+ * F-1): the longest of Lima's own sockets and Docker's, measured on ctx.dir's real path as Lima measures it.
+ */
+const realPathOf = async (dir) => {
+  const resolved = path.resolve(dir)
+  const parent = path.dirname(resolved)
+  return fs.realpath(resolved).catch(async () => (parent === resolved ? resolved : path.join(await realPathOf(parent), path.basename(resolved))))
+}
+
+const checkSocketPaths = async (dir) => {
+  const real = await realPathOf(dir)
+  const bytes = Math.max(...[path.join(layout(real).instance, LONGEST_LIMA_SOCKET), dockerSocket(real)].map((p) => Buffer.byteLength(p)))
+  if (bytes >= UNIX_PATH_MAX) throw new Error(TEXT.pathTooLong(dir, bytes))
+}
 
 const exists = (file) => fs.access(file).then(() => true, () => false)
 const lastLines = (text, count = 3) => String(text).trim().split('\n').slice(-count).join(' | ').slice(0, 400) || 'no message'
@@ -208,7 +236,7 @@ export function createComputerEngine({ pins = PINS, env = process.env } = {}) {
 
   const endpointOf = (dir) => ({
     dockerCommand: layout(dir).docker,
-    dockerHost: `unix://${path.join(layout(dir).instance, 'sock', 'docker.sock')}`,
+    dockerHost: `unix://${dockerSocket(dir)}`,
     dockerConfig: layout(dir).dockerConfig,
   })
 
@@ -358,6 +386,7 @@ export function createComputerEngine({ pins = PINS, env = process.env } = {}) {
   return {
     async install(ctx) {
       if (ctx.platform !== PLATFORM) throw new Error(TEXT.noBuild(ctx.platform))
+      await checkSocketPaths(ctx.dir)
       const l = layout(ctx.dir)
       const stamped = await exists(l.stamp)
       if (!stamped) await clearUnfinished(ctx)
@@ -392,6 +421,7 @@ export function createComputerEngine({ pins = PINS, env = process.env } = {}) {
       start(ctx, input) {
         return enqueue(async () => {
           const hostFolders = hostFoldersOf(input?.json)
+          await checkSocketPaths(ctx.dir)
           if (!(await isSetUp(ctx.dir))) throw new Error(TEXT.notSetUp)
           const state = await vmState(ctx.dir)
           if (state === 'Absent') throw new Error(TEXT.notSetUp)

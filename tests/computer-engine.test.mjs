@@ -11,7 +11,7 @@ import os from 'node:os'
 import path from 'node:path'
 import { after, before, test } from 'node:test'
 import { checkDescription } from '../scripts/lib/extension-package.mjs'
-import realPart, { createComputerEngine, PINS, TEXT, DOWNLOADS_ENV } from '../computer-engine/server/index.mjs'
+import realPart, { createComputerEngine, PINS, TEXT, DOWNLOADS_ENV, UNIX_PATH_MAX } from '../computer-engine/server/index.mjs'
 
 const LIMACTL = `#!/bin/bash
 fake="$(cd "$(dirname "$HOME")/.." && pwd)/fake"
@@ -48,7 +48,8 @@ const pinOf = async (label, file) => ({ label, file, url: `https://example.inval
 let PINS_A, PINS_B
 
 before(async () => {
-  root = await fs.mkdtemp(path.join(os.tmpdir(), 'computer-engine-'))
+  // A short root: the machine's socket paths must stay under macOS's 104 bytes (os.tmpdir() is long on macOS).
+  root = await fs.mkdtemp('/tmp/ce-')
   files = path.join(root, 'files')
   await fs.mkdir(path.join(root, 'stage-lima', 'bin'), { recursive: true })
   await fs.mkdir(path.join(root, 'stage-cli', 'docker'), { recursive: true })
@@ -99,6 +100,9 @@ test('the description: contract version 3, provides computer-engine, every node,
   assert.equal(description.offeredOn, 'every-node')
   assert.deepEqual(description.platforms, ['darwin-arm64'])
   assert.match(description.description, /without Docker Desktop\. Downloads about 1 GB/)
+  // REQ-004: the card states the disk it may use before Install (CRR-001 F-2)
+  assert.match(description.description, /uses about 4 GB of disk; .* to 100 GB at most, and Remove frees it all\./)
+  assert.match(description.translations['zh-CN'].description, /占用约 4 GB 磁盘.*最多 100 GB，移除后全部释放/)
   assert.equal(description.translations['zh-CN'].name, '计算机引擎')
   // The role needs contract version 3 (an older AutoByteus would keep using Docker Desktop); no unknown role.
   assert.throws(() => checkDescription({ ...description, contractVersion: 2 }, 'v2'), /invalid provides/)
@@ -275,4 +279,25 @@ test('a start that fails says why; another platform is refused at install', asyn
   await assert.rejects(engine().actions.start(ctx, { json: { hostFolders: FOLDERS } }), /the virtual machine did not start: vz: not enough memory/)
   const linux = { ...(await newCase()), platform: 'linux-x64' }
   await assert.rejects(engine().install(linux), { message: 'The Computer Engine has no build for linux-x64.' })
+})
+
+test('a folder whose socket paths pass macOS\'s limit: Install refused before any download, start refused too (CRR-001 F-1)', async () => {
+  const caseDir = path.join(root, `case-${++n}`)
+  // Shaped like the default data folder of a Mac account (/Users/<name>/.autobyteus/server-data/…); under /tmp it is
+  // longer than that account's, and too long.
+  const longDir = path.join(caseDir, 'u'.repeat(13), '.autobyteus', 'server-data', 'extensions', 'computer-engine', 'data')
+  await fs.mkdir(longDir, { recursive: true })
+  const real = await fs.realpath(longDir)
+  const expected = Buffer.byteLength(path.join(real, 'vm', 'ce', 'ssh.sock.1234567890123456'))
+  assert.ok(expected >= UNIX_PATH_MAX, `the test folder must be too long (${expected})`)
+  const ctx = { dir: longDir, platform: 'darwin-arm64', logs: [], progressed: [], log() {}, progress(value) { ctx.progressed.push(value) } }
+  await assert.rejects(engine().install(ctx), { message: TEXT.pathTooLong(longDir, expected) })
+  assert.match(TEXT.pathTooLong(longDir, expected), /at most 103 characters, and the virtual machine's would have \d+\. Nothing was downloaded\.$/)
+  assert.equal(await exists(path.join(longDir, 'downloads')), false)
+  assert.deepEqual(ctx.progressed, [])
+  await assert.rejects(engine().actions.start(ctx, { json: { hostFolders: FOLDERS } }), { message: TEXT.pathTooLong(longDir, expected) })
+  // A symlink to a short path does not help: Lima measures the real path, and so does the check.
+  const link = path.join(root, `l${n}`)
+  await fs.symlink(longDir, link)
+  await assert.rejects(engine().install({ ...ctx, dir: link }), { message: TEXT.pathTooLong(link, expected) })
 })

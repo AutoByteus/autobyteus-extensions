@@ -24,7 +24,7 @@ scripts/                pack, check-catalog, sign-catalog
 | `voice-input` | the desktop app's own node | the voice runtime (pinned 0.3.2, `AutoByteus/autobyteus-voice-runtime`) and its speech model |
 | Tailscale (`private-network-tailscale`) | every node | the AutoByteus Tailscale program (pinned 0.2.0, `AutoByteus/autobyteus-tailscale`): this node joins the owner's tailnet as a machine of its own; `provides: "private-network"` |
 | Your VPN (`private-network-own-vpn`) | every node not in a container | nothing: it uses the VPN this computer is already on (WireGuard, OpenVPN, …); `provides: "private-network"`, `networkKind: "routed"`, contract version 2 |
-| Computer Engine (`computer-engine`) | every node not in a container, Apple silicon Macs | about 1 GB, each pinned by SHA-256: Lima 2.3.1, the Ubuntu 26.04 cloud image, Docker Engine and CLI 29.10.2; `provides: "computer-engine"`, contract version 3 |
+| Computer Engine (`computer-engine`) | every node not in a container, Apple silicon Macs | about 1 GB, each pinned by SHA-256: Lima 2.3.1, the Ubuntu 26.04 cloud image, Docker Engine and CLI 29.10.2; about 4 GB of disk after Install, growing with computers' images to 100 GB at most, freed by Remove; `provides: "computer-engine"`, contract version 3 |
 
 ### Your VPN (`private-network-own-vpn`): a routed network provider
 
