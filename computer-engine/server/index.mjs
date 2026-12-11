@@ -2,7 +2,8 @@
 // `provides: "computer-engine"`, autobyteus-770 C-2).
 //
 // It runs agents' computers in a small Linux virtual machine on this computer: Lima (vz) with Docker Engine inside,
-// rootful, from Docker's static files. Nothing is installed outside ctx.dir and no administrator password is needed.
+// rootful, from Docker's static files. Nothing is installed outside ctx.dir and ctx.shortDir; no administrator
+// password is needed.
 // Core calls its role actions: `start { hostFolders }` answers where its Docker listens, `stop {}` stops the machine
 // (every container in it stops with it). One self-contained module: Node built-ins only.
 //
@@ -11,8 +12,10 @@
 //   lima/           Lima (limactl and its guest agent)
 //   docker/docker   the Docker CLI core calls
 //   docker-config/  the CLI's own config, so the user's ~/.docker (contexts, credential helpers) never applies
-//   vm/             LIMA_HOME: the machine `ce` (its disk, its sockets); home/ is HOME for limactl
+//   home/           HOME for limactl
 //   engine.json     the stamp { pins }: written last, so its absence means the machine is not set up
+// ctx.shortDir (core's short folder for this role, `<app data>/vm/<6 hex>`; created here) is LIMA_HOME: the machine `c`
+// (its disk and sockets), whose socket paths must stay under macOS's 104 bytes (autobyteus-770 SR-007).
 import { spawn } from 'node:child_process'
 import { createHash } from 'node:crypto'
 import { createReadStream, createWriteStream } from 'node:fs'
@@ -48,7 +51,7 @@ export const PINS = Object.freeze({
 /** A developer's folder of the pinned files (named as `PINS[].file`), read at each install; each is still SHA-checked. */
 export const DOWNLOADS_ENV = 'AUTOBYTEUS_COMPUTER_ENGINE_DOWNLOADS'
 const PLATFORM = 'darwin-arm64'
-const INSTANCE = 'ce'
+const INSTANCE = 'c'
 const TOOL_PATH = '/usr/bin:/bin:/usr/sbin:/sbin'
 
 /**
@@ -64,6 +67,7 @@ export const TEXT = Object.freeze({
   stopped: 'Stopped: starts when an agent creates a computer',
   notSetUp: 'Not set up: update it again in Settings → Extensions.',
   noBuild: (platform) => `The Computer Engine has no build for ${platform}.`,
+  noShortDir: 'This AutoByteus gives the Computer Engine no short folder (ctx.shortDir): update AutoByteus.',
   pathTooLong: (dir, bytes) => `The Computer Engine cannot run from ${dir}: macOS allows a socket path of at most ${UNIX_PATH_MAX - 1} `
     + `characters, and the virtual machine's would have ${bytes}. Nothing was downloaded.`,
 })
@@ -74,12 +78,17 @@ export const LIMITS = Object.freeze({
   stopGraceful: 60_000, stopForced: 10_000, lifecycleGraceful: 3_000, lifecycleForced: 1_400,
 })
 
-const layout = (dir) => ({
+/** Where everything is: the machine in ctx.shortDir, the rest in ctx.dir. */
+const layout = (ctx) => {
+  if (!ctx.shortDir) throw new Error(TEXT.noShortDir)
+  return layoutIn(ctx.dir, ctx.shortDir)
+}
+const layoutIn = (dir, shortDir) => ({
   downloads: path.join(dir, 'downloads'),
   lima: path.join(dir, 'lima'),
   limactl: path.join(dir, 'lima', 'bin', 'limactl'),
-  limaHome: path.join(dir, 'vm'),
-  instance: path.join(dir, 'vm', INSTANCE),
+  limaHome: shortDir,
+  instance: path.join(shortDir, INSTANCE),
   home: path.join(dir, 'home'),
   cli: path.join(dir, 'docker'),
   docker: path.join(dir, 'docker', 'docker'),
@@ -88,11 +97,11 @@ const layout = (dir) => ({
   stamp: path.join(dir, 'engine.json'),
 })
 
-const dockerSocket = (dir) => path.join(layout(dir).instance, 'sock', 'docker.sock')
+const dockerSocket = (l) => path.join(l.instance, 'sock', 'docker.sock')
 
 /**
- * Refuses a ctx.dir whose machine's sockets would pass macOS's limit, before anything is downloaded or created (CRR-001
- * F-1): the longest of Lima's own sockets and Docker's, measured on ctx.dir's real path as Lima measures it.
+ * Refuses a ctx.shortDir whose machine's sockets would pass macOS's limit, before anything is downloaded or created
+ * (CRR-001 F-1): the longest of Lima's own sockets and Docker's, measured on its real path as Lima measures it.
  */
 const realPathOf = async (dir) => {
   const resolved = path.resolve(dir)
@@ -100,10 +109,10 @@ const realPathOf = async (dir) => {
   return fs.realpath(resolved).catch(async () => (parent === resolved ? resolved : path.join(await realPathOf(parent), path.basename(resolved))))
 }
 
-const checkSocketPaths = async (dir) => {
-  const real = await realPathOf(dir)
-  const bytes = Math.max(...[path.join(layout(real).instance, LONGEST_LIMA_SOCKET), dockerSocket(real)].map((p) => Buffer.byteLength(p)))
-  if (bytes >= UNIX_PATH_MAX) throw new Error(TEXT.pathTooLong(dir, bytes))
+const checkSocketPaths = async (ctx) => {
+  const real = layoutIn(ctx.dir, await realPathOf(layout(ctx).limaHome))
+  const bytes = Math.max(...[path.join(real.instance, LONGEST_LIMA_SOCKET), dockerSocket(real)].map((p) => Buffer.byteLength(p)))
+  if (bytes >= UNIX_PATH_MAX) throw new Error(TEXT.pathTooLong(ctx.shortDir, bytes))
 }
 
 const exists = (file) => fs.access(file).then(() => true, () => false)
@@ -129,7 +138,7 @@ const sha256Of = (file) => new Promise((resolve, reject) => {
 })
 
 /** The machine's description: our own, no Lima template, nothing downloaded by Lima; the host folders it shares. */
-const vmYaml = (dir, pins, hostFolders) => {
+const vmYaml = (ctx, pins, hostFolders) => {
   const memoryGiB = Math.max(4, Math.floor(os.totalmem() / 2 ** 30 / 2))
   const mounts = hostFolders.map((folder) => `- location: ${JSON.stringify(folder.path)}\n  writable: ${folder.writable}`).join('\n')
   return `vmType: vz
@@ -139,7 +148,7 @@ cpus: ${os.cpus().length}
 memory: ${memoryGiB}GiB
 disk: 100GiB
 images:
-- location: ${JSON.stringify(path.join(layout(dir).downloads, pins.image.file))}
+- location: ${JSON.stringify(path.join(layout(ctx).downloads, pins.image.file))}
   arch: aarch64
   digest: "sha256:${pins.image.sha256}"
 mountType: virtiofs
@@ -206,24 +215,25 @@ export function createComputerEngine({ pins = PINS, env = process.env } = {}) {
     return next
   }
 
-  const limactl = (dir, args, timeoutMs) => {
-    const l = layout(dir)
-    // Only what limactl needs; HOME and LIMA_HOME inside ctx.dir, so nothing lands in ~/.lima or ~/Library/Caches/lima.
+  const limactl = (ctx, args, timeoutMs) => {
+    const l = layout(ctx)
+    // Only what limactl needs; HOME in ctx.dir and LIMA_HOME in ctx.shortDir, so nothing lands in ~/.lima or
+    // ~/Library/Caches/lima.
     return run(l.limactl, args, { env: { PATH: TOOL_PATH, HOME: l.home, LIMA_HOME: l.limaHome }, timeoutMs })
   }
 
-  const isSetUp = async (dir) => {
+  const isSetUp = async (ctx) => {
     try {
-      return samePins(JSON.parse(await fs.readFile(layout(dir).stamp, 'utf8'))?.pins)
+      return samePins(JSON.parse(await fs.readFile(layout(ctx).stamp, 'utf8'))?.pins)
     } catch {
       return false
     }
   }
 
   /** The machine's status from `limactl list --json` (one JSON object a line): Running, Stopped, Broken, or Absent. */
-  const vmState = async (dir, timeoutMs = LIMITS.list) => {
-    if (!(await exists(layout(dir).limactl))) return 'Absent'
-    const listed = await limactl(dir, ['list', '--json'], timeoutMs)
+  const vmState = async (ctx, timeoutMs = LIMITS.list) => {
+    if (!(await exists(layout(ctx).limactl))) return 'Absent'
+    const listed = await limactl(ctx, ['list', '--json'], timeoutMs)
     if (listed.code !== 0) throw new Error(`limactl list failed: ${lastLines(listed.stderr)}`)
     for (const line of listed.stdout.split('\n')) {
       try {
@@ -234,14 +244,14 @@ export function createComputerEngine({ pins = PINS, env = process.env } = {}) {
     return 'Absent'
   }
 
-  const endpointOf = (dir) => ({
-    dockerCommand: layout(dir).docker,
-    dockerHost: `unix://${dockerSocket(dir)}`,
-    dockerConfig: layout(dir).dockerConfig,
+  const endpointOf = (ctx) => ({
+    dockerCommand: layout(ctx).docker,
+    dockerHost: `unix://${dockerSocket(layout(ctx))}`,
+    dockerConfig: layout(ctx).dockerConfig,
   })
 
-  const waitForDocker = async (dir, deadlineMs) => {
-    const endpoint = endpointOf(dir)
+  const waitForDocker = async (ctx, deadlineMs) => {
+    const endpoint = endpointOf(ctx)
     const dockerEnv = { PATH: TOOL_PATH, DOCKER_HOST: endpoint.dockerHost, DOCKER_CONFIG: endpoint.dockerConfig }
     const until = Date.now() + deadlineMs
     for (;;) {
@@ -257,29 +267,29 @@ export function createComputerEngine({ pins = PINS, env = process.env } = {}) {
    * in `listMs` (a bounded stop) counts as running.
    */
   const stopVm = async (ctx, gracefulMs, forcedMs, listMs = LIMITS.list) => {
-    const state = await vmState(ctx.dir, listMs).catch(() => 'Running')
+    const state = await vmState(ctx, listMs).catch(() => 'Running')
     if (state === 'Stopped' || state === 'Absent') return
-    const graceful = await limactl(ctx.dir, ['stop', INSTANCE], gracefulMs)
+    const graceful = await limactl(ctx, ['stop', INSTANCE], gracefulMs)
     if (graceful.code === 0) return
     ctx.log(`stop: not stopped in time (${lastLines(graceful.stderr, 1)}); stopping it by force`)
-    const forced = await limactl(ctx.dir, ['stop', '--force', INSTANCE], forcedMs)
+    const forced = await limactl(ctx, ['stop', '--force', INSTANCE], forcedMs)
     if (forced.code !== 0) throw new Error(`The virtual machine did not stop: ${lastLines(forced.stderr)}`)
   }
 
-  /** Deletes the machine, stopped by force first; nothing of it is left in ctx.dir. */
+  /** Deletes the machine, stopped by force first; nothing of it is left in ctx.shortDir. */
   const deleteVm = async (ctx) => {
-    const l = layout(ctx.dir)
+    const l = layout(ctx)
     if (!(await exists(l.instance))) return
     if (await exists(l.limactl)) {
-      await limactl(ctx.dir, ['stop', '--force', INSTANCE], 30_000)
-      await limactl(ctx.dir, ['delete', '--force', INSTANCE], 60_000)
+      await limactl(ctx, ['stop', '--force', INSTANCE], 30_000)
+      await limactl(ctx, ['delete', '--force', INSTANCE], 60_000)
     }
     await fs.rm(l.instance, { recursive: true, force: true })
   }
 
   /** (1) An earlier run of its own that did not finish (no stamp): its machine, its unpacked files, partial downloads. */
   const clearUnfinished = async (ctx) => {
-    const l = layout(ctx.dir)
+    const l = layout(ctx)
     const left = await Promise.all([l.instance, l.lima, l.cli, l.home, l.dockerConfig, l.createYaml].map(exists))
     if (left.some(Boolean)) ctx.log('install: clearing an earlier install that did not finish')
     await deleteVm(ctx)
@@ -295,7 +305,7 @@ export function createComputerEngine({ pins = PINS, env = process.env } = {}) {
 
   /** One pinned file into downloads/, streamed and hashed; a kept file that matches its pin is not fetched again. */
   const download = async (ctx, pin, index, count) => {
-    const l = layout(ctx.dir)
+    const l = layout(ctx)
     const target = path.join(l.downloads, pin.file)
     if ((await exists(target)) && (await sha256Of(target)) === pin.sha256) {
       ctx.log(`install: ${pin.label} already downloaded`)
@@ -352,7 +362,7 @@ export function createComputerEngine({ pins = PINS, env = process.env } = {}) {
 
   /** (3) A new machine: created and provisioned offline, stopped, then the stamp. On failure no machine is left. */
   const setUp = async (ctx) => {
-    const l = layout(ctx.dir)
+    const l = layout(ctx)
     await fs.rm(l.stamp, { force: true })
     await deleteVm(ctx)
     try {
@@ -362,18 +372,19 @@ export function createComputerEngine({ pins = PINS, env = process.env } = {}) {
       await fs.mkdir(l.home, { recursive: true })
       await fs.mkdir(l.dockerConfig, { recursive: true })
       await fs.writeFile(path.join(l.dockerConfig, 'config.json'), '{}\n')
-      await fs.writeFile(l.createYaml, vmYaml(ctx.dir, pins, []))
+      await fs.mkdir(l.limaHome, { recursive: true })
+      await fs.writeFile(l.createYaml, vmYaml(ctx, pins, []))
       ctx.progress({ message: 'Creating the virtual machine', percent: null })
       ctx.log('install: creating the virtual machine')
-      let step = await limactl(ctx.dir, ['start', '--name', INSTANCE, '--tty=false', l.createYaml], LIMITS.create)
+      let step = await limactl(ctx, ['start', '--name', INSTANCE, '--tty=false', l.createYaml], LIMITS.create)
       if (step.code !== 0) throw new Error(`The virtual machine could not be created: ${lastLines(step.stderr)}`)
       ctx.progress({ message: 'Installing Docker in the virtual machine', percent: null })
       ctx.log('install: installing Docker in the virtual machine')
-      step = await limactl(ctx.dir, ['copy', path.join(l.downloads, pins.engine.file), `${INSTANCE}:/tmp/docker-linux.tgz`], LIMITS.docker)
+      step = await limactl(ctx, ['copy', path.join(l.downloads, pins.engine.file), `${INSTANCE}:/tmp/docker-linux.tgz`], LIMITS.docker)
       if (step.code !== 0) throw new Error(`Docker could not be copied into the virtual machine: ${lastLines(step.stderr)}`)
-      step = await limactl(ctx.dir, ['shell', INSTANCE, 'sudo', 'sh', '-c', provisionScript()], LIMITS.create)
+      step = await limactl(ctx, ['shell', INSTANCE, 'sudo', 'sh', '-c', provisionScript()], LIMITS.create)
       if (step.code !== 0) throw new Error(`Docker could not be installed in the virtual machine: ${lastLines(step.stderr)}`)
-      ctx.log(`install: Docker ${await waitForDocker(ctx.dir, LIMITS.docker)} answers in the virtual machine`)
+      ctx.log(`install: Docker ${await waitForDocker(ctx, LIMITS.docker)} answers in the virtual machine`)
       await stopVm(ctx, LIMITS.stopGraceful, LIMITS.stopForced)
       await fs.writeFile(l.stamp, `${JSON.stringify({ pins: ownPins }, null, 2)}\n`)
       ctx.log('install: the virtual machine is set up and stopped')
@@ -386,8 +397,8 @@ export function createComputerEngine({ pins = PINS, env = process.env } = {}) {
   return {
     async install(ctx) {
       if (ctx.platform !== PLATFORM) throw new Error(TEXT.noBuild(ctx.platform))
-      await checkSocketPaths(ctx.dir)
-      const l = layout(ctx.dir)
+      await checkSocketPaths(ctx)
+      const l = layout(ctx)
       const stamped = await exists(l.stamp)
       if (!stamped) await clearUnfinished(ctx)
       await fs.mkdir(l.downloads, { recursive: true })
@@ -397,7 +408,7 @@ export function createComputerEngine({ pins = PINS, env = process.env } = {}) {
       } finally {
         await removePartials(l)
       }
-      if (await isSetUp(ctx.dir)) ctx.log('install: the virtual machine is kept: its pinned files did not change')
+      if (await isSetUp(ctx)) ctx.log('install: the virtual machine is kept: its pinned files did not change')
       else await setUp(ctx)
       const keep = new Set(list.map((pin) => pin.file))
       for (const name of await fs.readdir(l.downloads)) {
@@ -406,8 +417,8 @@ export function createComputerEngine({ pins = PINS, env = process.env } = {}) {
     },
 
     async status(ctx) {
-      if (!(await isSetUp(ctx.dir))) return { ready: false, message: TEXT.notSetUp }
-      const state = await vmState(ctx.dir)
+      if (!(await isSetUp(ctx))) return { ready: false, message: TEXT.notSetUp }
+      const state = await vmState(ctx)
       if (state === 'Absent') return { ready: false, message: TEXT.notSetUp }
       return { ready: true, message: state === 'Running' ? TEXT.running : TEXT.stopped }
     },
@@ -421,20 +432,20 @@ export function createComputerEngine({ pins = PINS, env = process.env } = {}) {
       start(ctx, input) {
         return enqueue(async () => {
           const hostFolders = hostFoldersOf(input?.json)
-          await checkSocketPaths(ctx.dir)
-          if (!(await isSetUp(ctx.dir))) throw new Error(TEXT.notSetUp)
-          const state = await vmState(ctx.dir)
+          await checkSocketPaths(ctx)
+          if (!(await isSetUp(ctx))) throw new Error(TEXT.notSetUp)
+          const state = await vmState(ctx)
           if (state === 'Absent') throw new Error(TEXT.notSetUp)
           if (state !== 'Running') {
-            if (state !== 'Stopped') await limactl(ctx.dir, ['stop', '--force', INSTANCE], LIMITS.stopForced)
+            if (state !== 'Stopped') await limactl(ctx, ['stop', '--force', INSTANCE], LIMITS.stopForced)
             // The folders apply at each start: the machine's own lima.yaml is rewritten while it is stopped.
-            await fs.writeFile(path.join(layout(ctx.dir).instance, 'lima.yaml'), vmYaml(ctx.dir, pins, hostFolders))
+            await fs.writeFile(path.join(layout(ctx).instance, 'lima.yaml'), vmYaml(ctx, pins, hostFolders))
             ctx.log(`start: starting the virtual machine with ${hostFolders.length} shared folder(s)`)
-            const started = await limactl(ctx.dir, ['start', INSTANCE, '--tty=false'], LIMITS.boot)
+            const started = await limactl(ctx, ['start', INSTANCE, '--tty=false'], LIMITS.boot)
             if (started.code !== 0) throw new Error(`the virtual machine did not start: ${lastLines(started.stderr)}`)
           }
-          await waitForDocker(ctx.dir, LIMITS.docker)
-          return endpointOf(ctx.dir)
+          await waitForDocker(ctx, LIMITS.docker)
+          return endpointOf(ctx)
         })
       },
       stop(ctx) {

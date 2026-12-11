@@ -61,7 +61,9 @@ already controls that computer.
 Contract version 3 (autobyteus-770): the role `computer-engine`. AutoByteus core starts the engine with the first
 computer (`start { hostFolders }`, answered with the engine's `dockerCommand`, `dockerHost` and `dockerConfig`) and stops
 it after the last (`stop {}`); an older AutoByteus shows "Needs a newer AutoByteus". The part runs Lima (vz) with
-rootful Docker Engine inside, all in `ctx.dir` (`LIMA_HOME` and `HOME` too, so nothing lands in `~/.lima`); its Docker
+rootful Docker Engine inside: the machine in `ctx.shortDir` (`LIMA_HOME`, the instance `c`: its sockets must stay under
+macOS's 104 bytes; a folder still too long is refused at Install before any download), everything else in `ctx.dir`
+(`HOME` too), so nothing lands in `~/.lima`; its Docker
 CLI uses its own config folder, never the user's `~/.docker`. `computer-engine/server/index.mjs` pins every file it
 downloads (`PINS`: URL and SHA-256 from each upstream's checksums). Install order: an earlier install that did not finish
 (no stamp `engine.json`) is cleared first; every pin is downloaded and checked before anything running is touched; only

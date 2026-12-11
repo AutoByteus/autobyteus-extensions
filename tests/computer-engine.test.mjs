@@ -16,14 +16,14 @@ import realPart, { createComputerEngine, PINS, TEXT, DOWNLOADS_ENV, UNIX_PATH_MA
 const LIMACTL = `#!/bin/bash
 fake="$(cd "$(dirname "$HOME")/.." && pwd)/fake"
 echo "limactl $*" >> "$fake/calls.log"
-inst="$LIMA_HOME/ce"
+inst="$LIMA_HOME/c"
 fail() { if [[ -f "$fake/fail-$1" ]]; then cat "$fake/fail-$1" >&2; exit 1; fi; }
 case "$1" in
-  list) if [[ -f "$inst/status" ]]; then printf '{"name":"ce","status":"%s"}\\n' "$(cat "$inst/status")"; fi; exit 0;;
+  list) if [[ -f "$inst/status" ]]; then printf '{"name":"c","status":"%s"}\\n' "$(cat "$inst/status")"; fi; exit 0;;
   start)
     fail start
     if [[ "$2" == "--name" ]]; then mkdir -p "$inst"; cp "$5" "$inst/lima.yaml"; fi
-    if [[ ! -d "$inst" ]]; then echo "instance ce does not exist" >&2; exit 1; fi
+    if [[ ! -d "$inst" ]]; then echo "instance c does not exist" >&2; exit 1; fi
     if [[ -f "$fake/hang-start" ]]; then sleep "$(cat "$fake/hang-start")"; fi
     echo Running > "$inst/status"; exit 0;;
   stop)
@@ -71,7 +71,8 @@ const engine = (pins = PINS_A) => createComputerEngine({ pins, env: { [DOWNLOADS
 const newCase = async () => {
   const caseDir = path.join(root, `case-${++n}`)
   await fs.mkdir(path.join(caseDir, 'fake'), { recursive: true })
-  const ctx = { dir: path.join(caseDir, 'data'), platform: 'darwin-arm64', logs: [], progressed: [] }
+  // ctx.shortDir as core gives it to this role (SR-007): another folder than ctx.dir, made by the part.
+  const ctx = { dir: path.join(caseDir, 'data'), shortDir: path.join(caseDir, 'vm', 'a1b2c3'), platform: 'darwin-arm64', logs: [], progressed: [] }
   ctx.log = (line) => ctx.logs.push(line)
   ctx.progress = (value) => ctx.progressed.push(value)
   return ctx
@@ -125,10 +126,10 @@ test('the package packs with the contract layout; every pin is an https URL with
 test('install: every pin downloaded and checked, the machine created and Docker installed offline, stopped, then the stamp', async () => {
   const ctx = await installed()
   assert.deepEqual(await limaCalls(ctx), [
-    `limactl start --name ce --tty=false ${path.join(ctx.dir, 'vm.yaml')}`,
-    `limactl copy ${path.join(ctx.dir, 'downloads', 'engine.tgz')} ce:/tmp/docker-linux.tgz`,
-    'limactl shell ce sudo sh -c set -eu',
-    'limactl stop ce',
+    `limactl start --name c --tty=false ${path.join(ctx.dir, 'vm.yaml')}`,
+    `limactl copy ${path.join(ctx.dir, 'downloads', 'engine.tgz')} c:/tmp/docker-linux.tgz`,
+    'limactl shell c sudo sh -c set -eu',
+    'limactl stop c',
   ])
   const provision = await fs.readFile(fake(ctx, 'provision.sh'), 'utf8')
   assert.match(provision, /\{"shutdown-timeout": 1\}' > \/etc\/docker\/daemon\.json/)
@@ -136,7 +137,7 @@ test('install: every pin downloaded and checked, the machine created and Docker 
   assert.match(provision, /systemctl enable --now docker\.service/)
   assert.deepEqual(await stamp(ctx), { pins: Object.fromEntries(Object.entries(PINS_A).map(([name, pin]) => [name, pin.sha256])) })
   assert.deepEqual((await fs.readdir(path.join(ctx.dir, 'downloads'))).sort(), ['cli.tgz', 'engine.tgz', 'image-1.img', 'lima.tar.gz'])
-  const yaml = await fs.readFile(path.join(ctx.dir, 'vm', 'ce', 'lima.yaml'), 'utf8')
+  const yaml = await fs.readFile(path.join(ctx.shortDir, 'c', 'lima.yaml'), 'utf8')
   assert.match(yaml, /vmType: vz/)
   assert.match(yaml, /mounts: \[\]/)
   assert.ok(yaml.includes(`digest: "sha256:${PINS_A.image.sha256}"`))
@@ -152,7 +153,7 @@ test('a download that does not match its pin: refused, nothing created, no parti
   await assert.rejects(engine(bad).install(ctx), /Ubuntu: the download does not match its SHA-256 pin/)
   assert.deepEqual(await limaCalls(ctx), [])
   assert.deepEqual((await fs.readdir(path.join(ctx.dir, 'downloads'))).sort(), ['lima.tar.gz'])
-  assert.equal(await exists(path.join(ctx.dir, 'vm')), false)
+  assert.equal(await exists(ctx.shortDir), false)
   assert.equal(await stamp(ctx), null)
 })
 
@@ -160,20 +161,20 @@ test('a failed set-up leaves no machine; the next install clears what an unfinis
   const ctx = await newCase()
   await steer(ctx, 'fail-shell', 'systemctl: not found')
   await assert.rejects(engine().install(ctx), /Docker could not be installed in the virtual machine: systemctl: not found/)
-  assert.equal(await exists(path.join(ctx.dir, 'vm', 'ce')), false)
-  assert.ok((await limaCalls(ctx)).includes('limactl delete --force ce'))
+  assert.equal(await exists(path.join(ctx.shortDir, 'c')), false)
+  assert.ok((await limaCalls(ctx)).includes('limactl delete --force c'))
   assert.equal(await stamp(ctx), null)
   await unsteer(ctx, 'fail-shell')
 
   // A crash before the stamp: the machine left running, no stamp.
   await engine().install(ctx)
-  await fs.writeFile(path.join(ctx.dir, 'vm', 'ce', 'status'), 'Running\n')
+  await fs.writeFile(path.join(ctx.shortDir, 'c', 'status'), 'Running\n')
   await fs.rm(path.join(ctx.dir, 'engine.json'))
   await fs.rm(fake(ctx, 'calls.log'))
   ctx.logs.length = 0
   await engine().install(ctx)
   const lima = await limaCalls(ctx)
-  assert.deepEqual(lima.slice(0, 3), ['limactl stop --force ce', 'limactl delete --force ce', `limactl start --name ce --tty=false ${path.join(ctx.dir, 'vm.yaml')}`])
+  assert.deepEqual(lima.slice(0, 3), ['limactl stop --force c', 'limactl delete --force c', `limactl start --name c --tty=false ${path.join(ctx.dir, 'vm.yaml')}`])
   assert.ok(ctx.logs.includes('install: clearing an earlier install that did not finish'))
   assert.ok(ctx.logs.includes('install: Ubuntu already downloaded'))
   assert.ok(await stamp(ctx))
@@ -190,7 +191,7 @@ test('an Update whose download fails leaves the old machine and stamp; the old v
   assert.equal(await exists(path.join(ctx.dir, 'downloads', 'not-there.img.part')), false)
   assert.deepEqual(await engine(PINS_A).actions.start(ctx, { json: { hostFolders: FOLDERS }, bytes: null }), {
     dockerCommand: path.join(ctx.dir, 'docker', 'docker'),
-    dockerHost: `unix://${path.join(ctx.dir, 'vm', 'ce', 'sock', 'docker.sock')}`,
+    dockerHost: `unix://${path.join(ctx.shortDir, 'c', 'sock', 'docker.sock')}`,
     dockerConfig: path.join(ctx.dir, 'docker-config'),
   })
 })
@@ -201,7 +202,7 @@ test('an Update that fails after the old machine was deleted: the old version is
   await assert.rejects(engine(PINS_B).install(ctx), /The virtual machine could not be created: vz: the disk could not be created/)
   await unsteer(ctx, 'fail-start')
   assert.equal(await stamp(ctx), null)
-  assert.equal(await exists(path.join(ctx.dir, 'vm', 'ce')), false)
+  assert.equal(await exists(path.join(ctx.shortDir, 'c')), false)
   const old = engine(PINS_A)
   assert.deepEqual(await old.status(ctx), { ready: false, message: 'Not set up: update it again in Settings → Extensions.' })
   await assert.rejects(old.actions.start(ctx, { json: { hostFolders: FOLDERS } }), { message: TEXT.notSetUp })
@@ -215,7 +216,7 @@ test('an Update with changed pins recreates the machine and drops the old downlo
   await fs.rm(fake(ctx, 'calls.log'))
   await engine(PINS_B).install(ctx)
   const lima = await limaCalls(ctx)
-  assert.deepEqual(lima.slice(0, 3), ['limactl stop --force ce', 'limactl delete --force ce', `limactl start --name ce --tty=false ${path.join(ctx.dir, 'vm.yaml')}`])
+  assert.deepEqual(lima.slice(0, 3), ['limactl stop --force c', 'limactl delete --force c', `limactl start --name c --tty=false ${path.join(ctx.dir, 'vm.yaml')}`])
   assert.deepEqual((await fs.readdir(path.join(ctx.dir, 'downloads'))).sort(), ['cli.tgz', 'engine.tgz', 'image-2.img', 'lima.tar.gz'])
   assert.equal((await stamp(ctx)).pins.image, PINS_B.image.sha256)
 
@@ -231,20 +232,20 @@ test('start shares the host folders and answers the endpoint; a running machine 
   const part = engine()
   await fs.rm(fake(ctx, 'calls.log'))
   const endpoint = await part.actions.start(ctx, { json: { hostFolders: FOLDERS }, bytes: null })
-  assert.equal(endpoint.dockerHost, `unix://${path.join(ctx.dir, 'vm', 'ce', 'sock', 'docker.sock')}`)
-  const yaml = await fs.readFile(path.join(ctx.dir, 'vm', 'ce', 'lima.yaml'), 'utf8')
+  assert.equal(endpoint.dockerHost, `unix://${path.join(ctx.shortDir, 'c', 'sock', 'docker.sock')}`)
+  const yaml = await fs.readFile(path.join(ctx.shortDir, 'c', 'lima.yaml'), 'utf8')
   assert.ok(yaml.includes('- location: "/Users"\n  writable: false'))
   assert.ok(yaml.includes('- location: "/Users/ann/.autobyteus/server-data/computers"\n  writable: true'))
   assert.deepEqual(await part.status(ctx), { ready: true, message: TEXT.running })
   await part.actions.start(ctx, { json: { hostFolders: FOLDERS } })
-  assert.deepEqual(await limaCalls(ctx), ['limactl start ce --tty=false'])
+  assert.deepEqual(await limaCalls(ctx), ['limactl start c --tty=false'])
   assert.equal((await calls(ctx)).filter((line) => line.startsWith('docker info')).length, 2)
   assert.ok((await calls(ctx)).every((line) => !line.startsWith('docker ') || line.endsWith(`host=${endpoint.dockerHost}`)))
 
   assert.deepEqual(await part.actions.stop(ctx, { json: {} }), {})
   assert.deepEqual(await part.status(ctx), { ready: true, message: TEXT.stopped })
   await part.actions.stop(ctx, { json: {} })
-  assert.deepEqual(await limaCalls(ctx), ['limactl start ce --tty=false', 'limactl stop ce'])
+  assert.deepEqual(await limaCalls(ctx), ['limactl start c --tty=false', 'limactl stop c'])
   await assert.rejects(part.actions.start(ctx, { json: { hostFolders: [{ path: 'relative', writable: true }] } }), /start needs hostFolders/)
 })
 
@@ -256,7 +257,7 @@ test('start and stop run in call order: a stop during a start stops what it star
   const starting = part.actions.start(ctx, { json: { hostFolders: FOLDERS } })
   const stopping = part.actions.stop(ctx, { json: {} })
   await Promise.all([starting, stopping])
-  assert.deepEqual(await limaCalls(ctx), ['limactl start ce --tty=false', 'limactl stop ce'])
+  assert.deepEqual(await limaCalls(ctx), ['limactl start c --tty=false', 'limactl stop c'])
   assert.deepEqual(await part.status(ctx), { ready: true, message: TEXT.stopped })
 })
 
@@ -269,7 +270,7 @@ test('the node stop is bounded: graceful for 3 s, then forced, inside core\'s 5 
   const startedAt = Date.now()
   await part.stop(ctx)
   assert.ok(Date.now() - startedAt < 5_000, `stopped in ${Date.now() - startedAt} ms`)
-  assert.deepEqual(await limaCalls(ctx), ['limactl stop ce', 'limactl stop --force ce'])
+  assert.deepEqual(await limaCalls(ctx), ['limactl stop c', 'limactl stop --force c'])
   assert.deepEqual(await part.status(ctx), { ready: true, message: TEXT.stopped })
 })
 
@@ -281,23 +282,55 @@ test('a start that fails says why; another platform is refused at install', asyn
   await assert.rejects(engine().install(linux), { message: 'The Computer Engine has no build for linux-x64.' })
 })
 
-test('a folder whose socket paths pass macOS\'s limit: Install refused before any download, start refused too (CRR-001 F-1)', async () => {
+test('SR-007: the machine is in ctx.shortDir, so a long ctx.dir installs; nothing of it is in ctx.dir', async () => {
   const caseDir = path.join(root, `case-${++n}`)
-  // Shaped like the default data folder of a Mac account (/Users/<name>/.autobyteus/server-data/…); under /tmp it is
-  // longer than that account's, and too long.
-  const longDir = path.join(caseDir, 'u'.repeat(13), '.autobyteus', 'server-data', 'extensions', 'computer-engine', 'data')
-  await fs.mkdir(longDir, { recursive: true })
-  const real = await fs.realpath(longDir)
-  const expected = Buffer.byteLength(path.join(real, 'vm', 'ce', 'ssh.sock.1234567890123456'))
-  assert.ok(expected >= UNIX_PATH_MAX, `the test folder must be too long (${expected})`)
-  const ctx = { dir: longDir, platform: 'darwin-arm64', logs: [], progressed: [], log() {}, progress(value) { ctx.progressed.push(value) } }
-  await assert.rejects(engine().install(ctx), { message: TEXT.pathTooLong(longDir, expected) })
-  assert.match(TEXT.pathTooLong(longDir, expected), /at most 103 characters, and the virtual machine's would have \d+\. Nothing was downloaded\.$/)
-  assert.equal(await exists(path.join(longDir, 'downloads')), false)
-  assert.deepEqual(ctx.progressed, [])
-  await assert.rejects(engine().actions.start(ctx, { json: { hostFolders: FOLDERS } }), { message: TEXT.pathTooLong(longDir, expected) })
-  // A symlink to a short path does not help: Lima measures the real path, and so does the check.
+  // ctx.dir as core gives it to a 34-character account name, and longer still under /tmp: alone it would be too long.
+  const dir = path.join(caseDir, 'u'.repeat(34), '.autobyteus', 'server-data', 'extensions', 'computer-engine', 'data')
+  await fs.mkdir(path.join(path.dirname(dir), 'fake'), { recursive: true })
+  await fs.mkdir(dir, { recursive: true })
+  const ctx = { dir, shortDir: path.join(caseDir, 'vm', 'a1b2c3'), platform: 'darwin-arm64', logs: [], progressed: [] }
+  ctx.log = (line) => ctx.logs.push(line)
+  ctx.progress = (value) => ctx.progressed.push(value)
+  assert.ok(Buffer.byteLength(path.join(await fs.realpath(dir), 'vm', 'ce', 'ssh.sock.1234567890123456')) >= UNIX_PATH_MAX)
+  await engine().install(ctx)
+  assert.equal(await exists(path.join(ctx.shortDir, 'c', 'lima.yaml')), true)
+  assert.equal(await exists(path.join(dir, 'vm')), false)
+  assert.deepEqual((await stamp(ctx)).pins.image, PINS_A.image.sha256)
+  const endpoint = await engine().actions.start(ctx, { json: { hostFolders: FOLDERS } })
+  assert.equal(endpoint.dockerHost, `unix://${path.join(ctx.shortDir, 'c', 'sock', 'docker.sock')}`)
+})
+
+test('a short folder whose socket paths reach macOS\'s limit: Install refused before any download, start refused too (CRR-001 F-1)', async () => {
+  const caseDir = path.join(root, `case-${++n}`)
+  await fs.mkdir(caseDir, { recursive: true })
+  const realCase = await fs.realpath(caseDir)
+  // The longest socket is <shortDir>/c/ssh.sock.<16 digits>: a shortDir whose real path makes it 103 bytes still works.
+  const fill = (bytes) => 'x'.repeat(bytes - Buffer.byteLength(path.join(realCase, 'c', 'ssh.sock.1234567890123456')) - 1)
+  const fits = { dir: path.join(caseDir, 'data'), shortDir: path.join(caseDir, fill(UNIX_PATH_MAX - 1)), platform: 'darwin-arm64', log() {}, progress() {} }
+  await fs.mkdir(path.join(caseDir, 'fake'), { recursive: true })
+  await engine().install(fits)
+  const tooLong = path.join(caseDir, fill(UNIX_PATH_MAX))
+  const progressed = []
+  const ctx = { dir: path.join(caseDir, 'data2'), shortDir: tooLong, platform: 'darwin-arm64', log() {}, progress(value) { progressed.push(value) } }
+  await assert.rejects(engine().install(ctx), { message: TEXT.pathTooLong(tooLong, UNIX_PATH_MAX) })
+  assert.match(TEXT.pathTooLong(tooLong, UNIX_PATH_MAX), /at most 103 characters, and the virtual machine's would have 104\. Nothing was downloaded\.$/)
+  assert.equal(await exists(path.join(ctx.dir, 'downloads')), false)
+  assert.equal(await exists(tooLong), false)
+  assert.deepEqual(progressed, [])
+  await assert.rejects(engine().actions.start(ctx, { json: { hostFolders: FOLDERS } }), { message: TEXT.pathTooLong(tooLong, UNIX_PATH_MAX) })
+  // A symlink with a short path does not help: Lima measures the real path, and so does the check.
+  const target = path.join(caseDir, 'y'.repeat(60))
+  await fs.mkdir(target)
   const link = path.join(root, `l${n}`)
-  await fs.symlink(longDir, link)
-  await assert.rejects(engine().install({ ...ctx, dir: link }), { message: TEXT.pathTooLong(link, expected) })
+  await fs.symlink(target, link)
+  const viaLink = Buffer.byteLength(path.join(await fs.realpath(target), 'c', 'ssh.sock.1234567890123456'))
+  assert.ok(viaLink >= UNIX_PATH_MAX)
+  await assert.rejects(engine().install({ ...ctx, shortDir: link }), { message: TEXT.pathTooLong(link, viaLink) })
+})
+
+test('an AutoByteus that gives no ctx.shortDir: refused with what to do', async () => {
+  const ctx = await newCase()
+  delete ctx.shortDir
+  await assert.rejects(engine().install(ctx), { message: TEXT.noShortDir })
+  assert.equal(await exists(path.join(ctx.dir, 'downloads')), false)
 })
