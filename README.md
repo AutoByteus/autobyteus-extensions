@@ -93,6 +93,10 @@ right after it (autobyteus-737, DEC-737-13). A package whose `PROGRAM_SHA256` st
 is released first; then the package (`private-network-own-vpn-v1.0.0`), then its catalog entry: its `extension.json`
 fields (`provides`, `networkKind` and `needsHostNetwork` included) plus `packageUrl` and `sha256` from that release.
 
+**The Computer Engine's order** (each step on the founder's word): the AutoByteus app that reads contract version 3 and
+runs computers in it (autobyteus-770) is released first; then the package (`computer-engine-v1.0.0`), then its catalog
+entry: its `extension.json` fields (`provides` included) plus `packageUrl` and `sha256` from that release.
+
 1. **A package.** Raise the version in `<id>/extension.json`, merge, then push the tag `<id>-v<version>` (for example
    `voice-input-v1.0.0`). The workflow *Release an extension* tests, packs and publishes `<id>-<version>.tar.gz` and
    its `.sha256` on that tag's release (never Latest). Nodes do not see it yet.
