@@ -2,7 +2,7 @@
 
 AutoByteus's extensions: optional capabilities a node installs from Settings → Extensions. This repository holds every
 extension's package (one folder per extension) and the catalog AutoByteus trusts. AutoByteus installs only the
-extensions this catalog lists, signed with AutoByteus's catalog key (the extension contract, versions 1 and 2:
+extensions this catalog lists, signed with AutoByteus's catalog key (the extension contract, versions 1 to 3:
 AutoByteus's `autobyteus-server-ts/docs/modules/extensions.md`).
 
 Rule for every extension: anything valuable lives in the program it downloads or a service AutoByteus runs, never in
@@ -24,6 +24,7 @@ scripts/                pack, check-catalog, sign-catalog
 | `voice-input` | the desktop app's own node | the voice runtime (pinned 0.3.2, `AutoByteus/autobyteus-voice-runtime`) and its speech model |
 | Tailscale (`private-network-tailscale`) | every node | the AutoByteus Tailscale program (pinned 0.2.0, `AutoByteus/autobyteus-tailscale`): this node joins the owner's tailnet as a machine of its own; `provides: "private-network"` |
 | Your VPN (`private-network-own-vpn`) | every node not in a container | nothing: it uses the VPN this computer is already on (WireGuard, OpenVPN, …); `provides: "private-network"`, `networkKind: "routed"`, contract version 2 |
+| Computer Engine (`computer-engine`) | every node not in a container, Apple silicon Macs | about 1 GB, each pinned by SHA-256: Lima 2.3.1, the Ubuntu 26.04 cloud image, Docker Engine and CLI 29.10.2; `provides: "computer-engine"`, contract version 3 |
 
 ### Your VPN (`private-network-own-vpn`): a routed network provider
 
@@ -55,9 +56,27 @@ environment, read at each install: a folder (an `http(s)` URL or a local path) h
 against it. Like the catalog overrides, this is no way around AutoByteus's signing: whoever sets the node's environment
 already controls that computer.
 
+### Computer Engine (`computer-engine`): the virtual machine agents' computers run in
+
+Contract version 3 (autobyteus-770): the role `computer-engine`. AutoByteus core starts the engine with the first
+computer (`start { hostFolders }`, answered with the engine's `dockerCommand`, `dockerHost` and `dockerConfig`) and stops
+it after the last (`stop {}`); an older AutoByteus shows "Needs a newer AutoByteus". The part runs Lima (vz) with
+rootful Docker Engine inside, all in `ctx.dir` (`LIMA_HOME` and `HOME` too, so nothing lands in `~/.lima`); its Docker
+CLI uses its own config folder, never the user's `~/.docker`. `computer-engine/server/index.mjs` pins every file it
+downloads (`PINS`: URL and SHA-256 from each upstream's checksums). Install order: an earlier install that did not finish
+(no stamp `engine.json`) is cleared first; every pin is downloaded and checked before anything running is touched; only
+when the stamp's pins differ is the machine deleted, created and provisioned offline, stopped, and the stamp written;
+downloads of other pins are deleted. So an Update whose download fails leaves the old machine working, and one that fails
+later leaves the old version "Not set up: update it again in Settings → Extensions." `start`, `stop` and the node's stop
+run in call order; the node's stop is graceful for 3 s, then forced. An extension developer can set
+`AUTOBYTEUS_COMPUTER_ENGINE_DOWNLOADS` in the node's environment: a folder holding the pinned files under their
+`PINS[].file` names, each still checked against its pin. `scripts/lib/extension-package.mjs` allows `provides:
+"computer-engine"` only with contract version 3. Its page lists what it brought and their licences.
+
 ## Tests
 
-`npm test` (Node 22, no dependencies): the Voice Input and Tailscale server parts against scripted programs, the Your VPN
+`npm test` (Node 22, no dependencies): the Voice Input, Tailscale and Computer Engine server parts against scripted
+programs (the Computer Engine's with test pins and a scripted `limactl` and `docker`), the Your VPN
 server part and page against a stand-in for core's host network, packing, the catalog check and signing.
 
 ## Releasing

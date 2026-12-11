@@ -1,0 +1,39 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Computer Engine</title>
+<style>
+*{box-sizing:border-box}
+html,body{margin:0;background:transparent}
+body{font:14px/1.5 ui-sans-serif,system-ui,-apple-system,"Segoe UI",Roboto,"Helvetica Neue",Arial,"Noto Sans",sans-serif;color:#111827;-webkit-font-smoothing:antialiased}
+h3{margin:0;font-size:14px;line-height:20px;font-weight:600;color:#111827}
+p{margin:0}
+.stack{display:flex;flex-direction:column;gap:20px}
+.muted{color:#6b7280}
+ul{margin:6px 0 0;padding-left:18px}
+li{margin:2px 0}
+</style>
+</head>
+<body>
+<div class="stack">
+  <section>
+    <h3>How it works</h3>
+    <p class="muted">Agents' computers run in a small Linux virtual machine on this computer. It starts when an agent creates
+      a computer and stops when the last computer is removed. It sees only the folders computers may share
+      (/Users, /Volumes and /private, read-only) and the node's computers folder.</p>
+  </section>
+  <section>
+    <h3>What it brought to this computer</h3>
+    <p class="muted">Everything is kept in this extension's own folder and removed with it.</p>
+    <ul class="muted">
+      <li>Lima 2.3.1, Apache License 2.0: github.com/lima-vm/lima</li>
+      <li>Ubuntu 26.04 cloud image (release 20261129), Canonical; its packages under their own licences: cloud-images.ubuntu.com</li>
+      <li>Docker Engine 29.10.2 (Moby), Apache License 2.0: github.com/moby/moby</li>
+      <li>Docker CLI 29.10.2, Apache License 2.0: github.com/docker/cli</li>
+    </ul>
+  </section>
+</div>
+</body>
+</html>

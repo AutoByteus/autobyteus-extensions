@@ -1,4 +1,4 @@
-// The extension package layout and description rules (AutoByteus extension contract, versions 1 and 2, §1 and §2).
+// The extension package layout and description rules (AutoByteus extension contract, versions 1 to 3, §1 and §2).
 import fs from 'node:fs/promises'
 import path from 'node:path'
 
@@ -22,6 +22,12 @@ export function checkDescription(description, where) {
   }
   if (description?.needsHostNetwork !== undefined && (typeof description.needsHostNetwork !== 'boolean' || description.contractVersion < 2)) {
     problems.push('needsHostNetwork')
+  }
+  // A role a node fills (autobyteus-661); `computer-engine` (autobyteus-770) needs contract version 3, so an older
+  // AutoByteus, which would keep using Docker Desktop, shows "Needs a newer AutoByteus" instead of installing it.
+  if (description?.provides !== undefined && !(description.provides === 'private-network'
+    || (description.provides === 'computer-engine' && description.contractVersion >= 3))) {
+    problems.push('provides')
   }
   if (problems.length) throw new Error(`${where}: invalid ${problems.join(', ')}`)
   return description
