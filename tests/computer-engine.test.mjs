@@ -1,10 +1,10 @@
 // The Computer Engine's server part (id `computer-engine`, contract version 3, `provides: "computer-engine"`,
 // autobyteus-770 C-1, C-2) with test pins: small files whose Lima tarball holds a scripted `limactl` and whose CLI
 // tarball holds a scripted `docker`. The scripts keep the machine's state in its folder and log every call to a folder
-// beside ctx.dir (`fake/`), whose files also steer them: `fail-<command>` (its text is the error), `hang-start`
-// (seconds), `hang-stop`. No virtual machine, download or Docker is used.
+// beside ctx.dir (`fake/`), whose files also steer them: `fail-<command>` (its text is the error; `fail-docker` makes
+// Docker not answer), `hang-start` (seconds), `hang-stop`. No virtual machine, download or Docker is used.
 import assert from 'node:assert/strict'
-import { execFileSync } from 'node:child_process'
+import { execFileSync, spawnSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
 import fs from 'node:fs/promises'
 import os from 'node:os'
@@ -39,6 +39,7 @@ echo "unknown $1" >&2; exit 2
 const DOCKER = `#!/bin/bash
 fake="$(cd "$(dirname "$DOCKER_CONFIG")/.." && pwd)/fake"
 echo "docker $* host=$DOCKER_HOST" >> "$fake/calls.log"
+if [[ -f "$fake/fail-docker" ]]; then echo "Cannot connect to the Docker daemon" >&2; exit 1; fi
 echo 29.10.2
 `
 
@@ -249,16 +250,94 @@ test('start shares the host folders and answers the endpoint; a running machine 
   await assert.rejects(part.actions.start(ctx, { json: { hostFolders: [{ path: 'relative', writable: true }] } }), /start needs hostFolders/)
 })
 
-test('start and stop run in call order: a stop during a start stops what it started', async () => {
+/** Whether a process whose command line contains `text` runs (the scripted limactl's `sleep`, killed with its group). */
+const running = (text) => spawnSync('/usr/bin/pgrep', ['-f', text]).status === 0
+const until = async (check, what) => {
+  const deadline = Date.now() + 5_000
+  while (!(await check())) {
+    if (Date.now() > deadline) throw new Error(`timed out waiting for ${what}`)
+    await new Promise((resolve) => setTimeout(resolve, 20))
+  }
+}
+const started = (ctx) => until(async () => (await limaCalls(ctx)).includes('limactl start c --tty=false'), 'the machine starting')
+
+test('a stop during a start cancels it: limactl\'s process group killed, the machine stopped by force, the start rejects (SR-008)', async () => {
   const ctx = await installed()
   const part = engine()
   await fs.rm(fake(ctx, 'calls.log'))
-  await steer(ctx, 'hang-start', '0.5')
+  await steer(ctx, 'hang-start', '41.25')
   const starting = part.actions.start(ctx, { json: { hostFolders: FOLDERS } })
-  const stopping = part.actions.stop(ctx, { json: {} })
-  await Promise.all([starting, stopping])
-  assert.deepEqual(await limaCalls(ctx), ['limactl start c --tty=false', 'limactl stop c'])
+  await started(ctx)
+  assert.ok(running('sleep 41.25'))
+  const startedAt = Date.now()
+  assert.deepEqual(await part.actions.stop(ctx, { json: {} }), {})
+  await assert.rejects(starting, { message: TEXT.cancelled })
+  assert.ok(Date.now() - startedAt < 5_000, `stopped in ${Date.now() - startedAt} ms`)
+  assert.deepEqual(await limaCalls(ctx), ['limactl start c --tty=false', 'limactl stop --force c'])
+  await until(async () => !running('sleep 41.25'), 'the start\'s process group gone')
   assert.deepEqual(await part.status(ctx), { ready: true, message: TEXT.stopped })
+  // Later calls go on in call order.
+  await unsteer(ctx, 'hang-start')
+  await part.actions.start(ctx, { json: { hostFolders: FOLDERS } })
+  assert.deepEqual(await part.status(ctx), { ready: true, message: TEXT.running })
+})
+
+test('a stop while the start waits for Docker in the machine ends the wait at once', async () => {
+  const ctx = await installed()
+  const part = engine()
+  await steer(ctx, 'fail-docker')
+  const starting = part.actions.start(ctx, { json: { hostFolders: FOLDERS } })
+  await until(async () => (await calls(ctx)).some((line) => line.startsWith('docker info')), 'Docker asked')
+  const startedAt = Date.now()
+  await part.actions.stop(ctx, { json: {} })
+  await assert.rejects(starting, { message: TEXT.cancelled })
+  assert.ok(Date.now() - startedAt < 2_000, `stopped in ${Date.now() - startedAt} ms`)
+  assert.deepEqual(await part.status(ctx), { ready: true, message: TEXT.stopped })
+})
+
+test('the lifecycle stop during a start cancels it within the bound, behind no action', async () => {
+  const ctx = await installed()
+  const part = engine()
+  await fs.rm(fake(ctx, 'calls.log'))
+  await steer(ctx, 'hang-start', '42.25')
+  const starting = part.actions.start(ctx, { json: { hostFolders: FOLDERS } })
+  const queued = part.actions.start(ctx, { json: { hostFolders: FOLDERS } })
+  await started(ctx)
+  const startedAt = Date.now()
+  await part.stop(ctx)
+  assert.ok(Date.now() - startedAt < 5_000, `stopped in ${Date.now() - startedAt} ms`)
+  await assert.rejects(starting, { message: TEXT.cancelled })
+  await assert.rejects(queued, { message: TEXT.cancelled })
+  assert.deepEqual(await limaCalls(ctx), ['limactl start c --tty=false', 'limactl stop --force c'])
+  await until(async () => !running('sleep 42.25'), 'the start\'s process group gone')
+})
+
+test('the lifecycle stop joins a stop action in flight and forces it: both answer within the bound (AR-010)', async () => {
+  const ctx = await installed()
+  const part = engine()
+  await part.actions.start(ctx, { json: { hostFolders: FOLDERS } })
+  await steer(ctx, 'hang-stop')
+  await fs.rm(fake(ctx, 'calls.log'))
+  const action = part.actions.stop(ctx, { json: {} })
+  await until(async () => (await limaCalls(ctx)).includes('limactl stop c'), 'the graceful stop')
+  const startedAt = Date.now()
+  await part.stop(ctx)
+  assert.deepEqual(await action, {})
+  assert.ok(Date.now() - startedAt < 5_000, `stopped in ${Date.now() - startedAt} ms`)
+  assert.deepEqual(await limaCalls(ctx), ['limactl stop c', 'limactl stop --force c'])
+  assert.deepEqual(await part.status(ctx), { ready: true, message: TEXT.stopped })
+})
+
+test('start and stop otherwise run in call order: a start after a stop waits for it', async () => {
+  const ctx = await installed()
+  const part = engine()
+  await part.actions.start(ctx, { json: { hostFolders: FOLDERS } })
+  await fs.rm(fake(ctx, 'calls.log'))
+  const stopping = part.actions.stop(ctx, { json: {} })
+  const starting = part.actions.start(ctx, { json: { hostFolders: FOLDERS } })
+  await Promise.all([stopping, starting])
+  assert.deepEqual(await limaCalls(ctx), ['limactl stop c', 'limactl start c --tty=false'])
+  assert.deepEqual(await part.status(ctx), { ready: true, message: TEXT.running })
 })
 
 test('the node stop is bounded: graceful for 3 s, then forced, inside core\'s 5 s', async () => {

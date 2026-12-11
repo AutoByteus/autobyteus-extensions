@@ -5,7 +5,8 @@
 // rootful, from Docker's static files. Nothing is installed outside ctx.dir and ctx.shortDir; no administrator
 // password is needed.
 // Core calls its role actions: `start { hostFolders }` answers where its Docker listens, `stop {}` stops the machine
-// (every container in it stops with it). One self-contained module: Node built-ins only.
+// (every container in it stops with it). A stop never waits behind a start: it cancels it (autobyteus-770 C-2, SR-008).
+// One self-contained module: Node built-ins only.
 //
 // ctx.dir holds:
 //   downloads/      the pinned files, each checked by SHA-256 (kept: a later install with the same pins reuses them)
@@ -24,6 +25,7 @@ import os from 'node:os'
 import path from 'node:path'
 import { Readable, Transform } from 'node:stream'
 import { pipeline } from 'node:stream/promises'
+import { setTimeout as sleep } from 'node:timers/promises'
 
 /** The pinned files: each upstream's own checksum (Lima's SHA256SUMS, Ubuntu's SHA256SUMS; Docker's static files hashed). */
 export const PINS = Object.freeze({
@@ -66,6 +68,7 @@ export const TEXT = Object.freeze({
   running: 'Running',
   stopped: 'Stopped: starts when an agent creates a computer',
   notSetUp: 'Not set up: update it again in Settings → Extensions.',
+  cancelled: 'The Computer Engine was stopped while it started.',
   noBuild: (platform) => `The Computer Engine has no build for ${platform}.`,
   noShortDir: 'This AutoByteus gives the Computer Engine no short folder (ctx.shortDir): update AutoByteus.',
   pathTooLong: (dir, bytes) => `The Computer Engine cannot run from ${dir}: macOS allows a socket path of at most ${UNIX_PATH_MAX - 1} `
@@ -118,16 +121,38 @@ const checkSocketPaths = async (ctx) => {
 const exists = (file) => fs.access(file).then(() => true, () => false)
 const lastLines = (text, count = 3) => String(text).trim().split('\n').slice(-count).join(' | ').slice(0, 400) || 'no message'
 
-/** One program run, never a shell; killed at `timeoutMs`, and answered then (a child it left may hold its output open). */
-const run = (command, args, { env, timeoutMs }) => new Promise((resolve) => {
-  const child = spawn(command, args, { env, stdio: ['ignore', 'pipe', 'pipe'] })
+/**
+ * One program run, never a shell, in its own process group. The group is killed at `timeoutMs`, or when `signal` aborts
+ * (a stop cancelling the operation; then `cancelled`), and answered then (a child it left may hold its output open).
+ */
+const run = (command, args, { env, timeoutMs, signal }) => new Promise((resolve) => {
+  if (signal?.aborted) {
+    resolve({ code: null, stdout: '', stderr: 'cancelled', cancelled: true })
+    return
+  }
+  const child = spawn(command, args, { env, stdio: ['ignore', 'pipe', 'pipe'], detached: true })
   let stdout = ''
   let stderr = ''
   let settled = false
-  const settle = (result) => { if (!settled) { settled = true; clearTimeout(timer); resolve(result) } }
+  const killGroup = () => {
+    try {
+      process.kill(-child.pid, 'SIGKILL')
+    } catch {
+      child.kill('SIGKILL')
+    }
+  }
+  const onAbort = () => { killGroup(); settle({ code: null, stdout, stderr: `${stderr}\ncancelled`, cancelled: true }) }
+  const settle = (result) => {
+    if (settled) return
+    settled = true
+    clearTimeout(timer)
+    signal?.removeEventListener('abort', onAbort)
+    resolve(result)
+  }
   child.stdout.on('data', (chunk) => { stdout += chunk })
   child.stderr.on('data', (chunk) => { stderr += chunk })
-  const timer = setTimeout(() => { child.kill('SIGKILL'); settle({ code: null, stdout, stderr: `${stderr}\ntimed out after ${timeoutMs} ms` }) }, timeoutMs)
+  const timer = setTimeout(() => { killGroup(); settle({ code: null, stdout, stderr: `${stderr}\ntimed out after ${timeoutMs} ms` }) }, timeoutMs)
+  signal?.addEventListener('abort', onAbort, { once: true })
   child.on('close', (code) => settle({ code, stdout, stderr }))
   child.on('error', (error) => settle({ code: null, stdout, stderr: String(error.message) }))
 })
@@ -207,19 +232,31 @@ export function createComputerEngine({ pins = PINS, env = process.env } = {}) {
   const ownPins = Object.fromEntries(Object.entries(pins).map(([name, pin]) => [name, pin.sha256]))
   const samePins = (stamped) => !!stamped && Object.keys(ownPins).length === Object.keys(stamped).length
     && Object.entries(ownPins).every(([name, sha256]) => stamped[name] === sha256)
-  // start, stop and the lifecycle stop run one at a time, in call order: a stop during a start stops what it started.
+  // The actions run one at a time, in call order, except that a stop never waits behind a start: it cancels it
+  // (C-2, SR-008). The lifecycle stop waits behind nothing: it cancels every action, and a stop action it cancelled
+  // answers with it (AR-010). Later actions wait for it.
   let queue = Promise.resolve()
-  const enqueue = (operation) => {
-    const next = queue.then(operation, operation)
-    queue = next.catch(() => undefined)
+  const active = new Set()
+  let lifecycleStop = Promise.resolve()
+  const enqueue = (kind, operation) => {
+    const entry = { kind, controller: new AbortController() }
+    active.add(entry)
+    const next = queue.then(() => operation(entry.controller.signal))
+    queue = next.then(() => undefined, () => undefined).finally(() => active.delete(entry))
     return next
   }
+  /** Cancels the actions of `kinds` in flight or queued: each one's program killed, its wait ended. Whether there were any. */
+  const cancel = (kinds) => {
+    const cancelled = [...active].filter((entry) => kinds.includes(entry.kind))
+    for (const entry of cancelled) entry.controller.abort()
+    return cancelled.length > 0
+  }
 
-  const limactl = (ctx, args, timeoutMs) => {
+  const limactl = (ctx, args, timeoutMs, signal) => {
     const l = layout(ctx)
     // Only what limactl needs; HOME in ctx.dir and LIMA_HOME in ctx.shortDir, so nothing lands in ~/.lima or
     // ~/Library/Caches/lima.
-    return run(l.limactl, args, { env: { PATH: TOOL_PATH, HOME: l.home, LIMA_HOME: l.limaHome }, timeoutMs })
+    return run(l.limactl, args, { env: { PATH: TOOL_PATH, HOME: l.home, LIMA_HOME: l.limaHome }, timeoutMs, signal })
   }
 
   const isSetUp = async (ctx) => {
@@ -250,30 +287,35 @@ export function createComputerEngine({ pins = PINS, env = process.env } = {}) {
     dockerConfig: layout(ctx).dockerConfig,
   })
 
-  const waitForDocker = async (ctx, deadlineMs) => {
+  const waitForDocker = async (ctx, deadlineMs, signal) => {
     const endpoint = endpointOf(ctx)
     const dockerEnv = { PATH: TOOL_PATH, DOCKER_HOST: endpoint.dockerHost, DOCKER_CONFIG: endpoint.dockerConfig }
     const until = Date.now() + deadlineMs
     for (;;) {
-      const info = await run(endpoint.dockerCommand, ['info', '--format', '{{.ServerVersion}}'], { env: dockerEnv, timeoutMs: 10_000 })
+      const info = await run(endpoint.dockerCommand, ['info', '--format', '{{.ServerVersion}}'], { env: dockerEnv, timeoutMs: 10_000, signal })
       if (info.code === 0) return info.stdout.trim()
+      if (signal?.aborted) throw new Error(TEXT.cancelled)
       if (Date.now() > until) throw new Error(`Docker in the virtual machine did not answer: ${lastLines(info.stderr, 1)}`)
-      await new Promise((resolve) => setTimeout(resolve, 500))
+      await sleep(500, undefined, { signal }).catch(() => undefined)
     }
   }
 
   /**
-   * Stops the machine: graceful, then forced; a stopped or absent machine answers at once. A listing that does not answer
-   * in `listMs` (a bounded stop) counts as running.
+   * Stops the machine: graceful, then forced; a stopped or absent machine answers at once. `forced` (a start or a stop
+   * was cancelled): by force at once, also when listed stopped (a cancelled `limactl start` may have left its host
+   * agent). A listing that does not answer in `listMs` (a bounded stop) counts as running. Cancelled through `signal`:
+   * returns, and the stop that cancelled it stops the machine.
    */
-  const stopVm = async (ctx, gracefulMs, forcedMs, listMs = LIMITS.list) => {
+  const stopVm = async (ctx, { gracefulMs, forcedMs, listMs = LIMITS.list, forced = false, signal }) => {
     const state = await vmState(ctx, listMs).catch(() => 'Running')
-    if (state === 'Stopped' || state === 'Absent') return
-    const graceful = await limactl(ctx, ['stop', INSTANCE], gracefulMs)
-    if (graceful.code === 0) return
-    ctx.log(`stop: not stopped in time (${lastLines(graceful.stderr, 1)}); stopping it by force`)
-    const forced = await limactl(ctx, ['stop', '--force', INSTANCE], forcedMs)
-    if (forced.code !== 0) throw new Error(`The virtual machine did not stop: ${lastLines(forced.stderr)}`)
+    if (state === 'Absent' || (state === 'Stopped' && !forced)) return
+    if (!forced) {
+      const graceful = await limactl(ctx, ['stop', INSTANCE], gracefulMs, signal)
+      if (graceful.code === 0 || graceful.cancelled) return
+      ctx.log(`stop: not stopped in time (${lastLines(graceful.stderr, 1)}); stopping it by force`)
+    }
+    const stopped = await limactl(ctx, ['stop', '--force', INSTANCE], forcedMs, signal)
+    if (stopped.code !== 0 && !stopped.cancelled) throw new Error(`The virtual machine did not stop: ${lastLines(stopped.stderr)}`)
   }
 
   /** Deletes the machine, stopped by force first; nothing of it is left in ctx.shortDir. */
@@ -385,7 +427,7 @@ export function createComputerEngine({ pins = PINS, env = process.env } = {}) {
       step = await limactl(ctx, ['shell', INSTANCE, 'sudo', 'sh', '-c', provisionScript()], LIMITS.create)
       if (step.code !== 0) throw new Error(`Docker could not be installed in the virtual machine: ${lastLines(step.stderr)}`)
       ctx.log(`install: Docker ${await waitForDocker(ctx, LIMITS.docker)} answers in the virtual machine`)
-      await stopVm(ctx, LIMITS.stopGraceful, LIMITS.stopForced)
+      await stopVm(ctx, { gracefulMs: LIMITS.stopGraceful, forcedMs: LIMITS.stopForced })
       await fs.writeFile(l.stamp, `${JSON.stringify({ pins: ownPins }, null, 2)}\n`)
       ctx.log('install: the virtual machine is set up and stopped')
     } catch (error) {
@@ -423,34 +465,54 @@ export function createComputerEngine({ pins = PINS, env = process.env } = {}) {
       return { ready: true, message: state === 'Running' ? TEXT.running : TEXT.stopped }
     },
 
-    /** The node stops, or the extension is turned off, updated or removed: bounded, inside core's 5 s. */
+    /**
+     * The node stops, or the extension is turned off, updated or removed: bounded, inside core's 5 s, behind no action.
+     * Every action in flight is cancelled (a start, or a stop action, which then answers with this one), and the machine
+     * stopped by force; with nothing in flight, graceful for 3 s first.
+     */
     stop(ctx) {
-      return enqueue(() => stopVm(ctx, LIMITS.lifecycleGraceful, LIMITS.lifecycleForced, LIMITS.lifecycleList))
+      const forced = cancel(['start', 'stop'])
+      const listMs = LIMITS.lifecycleList
+      const stopping = stopVm(ctx, forced
+        ? { forced, forcedMs: LIMITS.lifecycleGraceful + LIMITS.lifecycleForced, listMs }
+        : { gracefulMs: LIMITS.lifecycleGraceful, forcedMs: LIMITS.lifecycleForced, listMs })
+      lifecycleStop = stopping
+      queue = Promise.all([queue, stopping.catch(() => undefined)]).then(() => undefined)
+      return stopping
     },
 
     actions: {
       start(ctx, input) {
-        return enqueue(async () => {
+        return enqueue('start', async (signal) => {
+          const goOn = () => { if (signal.aborted) throw new Error(TEXT.cancelled) }
+          goOn()
           const hostFolders = hostFoldersOf(input?.json)
           await checkSocketPaths(ctx)
           if (!(await isSetUp(ctx))) throw new Error(TEXT.notSetUp)
           const state = await vmState(ctx)
+          goOn()
           if (state === 'Absent') throw new Error(TEXT.notSetUp)
           if (state !== 'Running') {
-            if (state !== 'Stopped') await limactl(ctx, ['stop', '--force', INSTANCE], LIMITS.stopForced)
+            if (state !== 'Stopped') await limactl(ctx, ['stop', '--force', INSTANCE], LIMITS.stopForced, signal)
+            goOn()
             // The folders apply at each start: the machine's own lima.yaml is rewritten while it is stopped.
             await fs.writeFile(path.join(layout(ctx).instance, 'lima.yaml'), vmYaml(ctx, pins, hostFolders))
             ctx.log(`start: starting the virtual machine with ${hostFolders.length} shared folder(s)`)
-            const started = await limactl(ctx, ['start', INSTANCE, '--tty=false'], LIMITS.boot)
+            const started = await limactl(ctx, ['start', INSTANCE, '--tty=false'], LIMITS.boot, signal)
+            goOn()
             if (started.code !== 0) throw new Error(`the virtual machine did not start: ${lastLines(started.stderr)}`)
           }
-          await waitForDocker(ctx, LIMITS.docker)
+          await waitForDocker(ctx, LIMITS.docker, signal)
           return endpointOf(ctx)
         })
       },
       stop(ctx) {
-        return enqueue(async () => {
-          await stopVm(ctx, LIMITS.stopGraceful, LIMITS.stopForced)
+        // A start in flight or queued is cancelled; the machine it began is then stopped by force.
+        const forced = cancel(['start'])
+        return enqueue('stop', async (signal) => {
+          if (!signal.aborted) await stopVm(ctx, { gracefulMs: LIMITS.stopGraceful, forcedMs: LIMITS.stopForced, forced, signal })
+          // Joined by the lifecycle stop: it stops the machine, and this stop answers with it.
+          if (signal.aborted) await lifecycleStop
           return {}
         })
       },

@@ -69,8 +69,11 @@ downloads (`PINS`: URL and SHA-256 from each upstream's checksums). Install orde
 (no stamp `engine.json`) is cleared first; every pin is downloaded and checked before anything running is touched; only
 when the stamp's pins differ is the machine deleted, created and provisioned offline, stopped, and the stamp written;
 downloads of other pins are deleted. So an Update whose download fails leaves the old machine working, and one that fails
-later leaves the old version "Not set up: update it again in Settings → Extensions." `start`, `stop` and the node's stop
-run in call order; the node's stop is graceful for 3 s, then forced. An extension developer can set
+later leaves the old version "Not set up: update it again in Settings → Extensions." `start` and `stop` run in call
+order, except that a stop never waits behind a `start`: it cancels it (its `limactl` process group killed, the wait for
+Docker ended) and stops the machine by force. The part's `stop(ctx)` (the node's stop, Off, Update, Remove) waits behind
+no action: it cancels a `start`, joins and forces a `stop`, and otherwise is graceful for 3 s, then forced; always
+within core's 5 s. An extension developer can set
 `AUTOBYTEUS_COMPUTER_ENGINE_DOWNLOADS` in the node's environment: a folder holding the pinned files under their
 `PINS[].file` names, each still checked against its pin. `scripts/lib/extension-package.mjs` allows `provides:
 "computer-engine"` only with contract version 3. Its page lists what it brought and their licences.
