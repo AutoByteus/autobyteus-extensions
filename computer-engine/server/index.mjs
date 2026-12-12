@@ -200,6 +200,9 @@ portForwards:
 `
 }
 
+/** The `mounts:` block of a lima.yaml as `vmYaml` writes it: the folders a machine shares. */
+const mountsOf = (yaml) => /^mounts:(.*?)^[a-zA-Z]\w*:/ms.exec(yaml)?.[1] ?? null
+
 /**
  * The server part for `pins` (tests give their own files and a scripted `limactl` and `docker`; the default export uses
  * the released pins). `env` is the environment its developer setting is read from.
@@ -552,14 +555,22 @@ export function createComputerEngine({ pins = PINS, env = process.env } = {}) {
       await checkSocketPaths(ctx)
       const stamp = await setUpStamp(ctx)
       if (!stamp) throw new Error(TEXT.notSetUp)
-      const state = await vmState(ctx)
+      let state = await vmState(ctx)
       goOn()
       if (state === 'Absent') throw new Error(TEXT.notSetUp)
+      const yaml = vmYaml(ctx, stamp.image, hostFolders)
+      // Never an endpoint with other folders than these (C-2): a machine left running with others starts again.
+      if (state === 'Running' && mountsOf(await fs.readFile(layout(ctx).instanceYaml, 'utf8').catch(() => '')) !== mountsOf(yaml)) {
+        ctx.log('start: the running virtual machine shares other folders; it starts again with these')
+        await stopVm(ctx, { gracefulMs: LIMITS.stopGraceful, forcedMs: LIMITS.stopForced, signal })
+        goOn()
+        state = 'Stopped'
+      }
       if (state !== 'Running') {
         if (state !== 'Stopped') await limactl(ctx, ['stop', '--force', INSTANCE], LIMITS.stopForced, signal)
         goOn()
         // The folders apply at each start: the machine's own lima.yaml is rewritten while it is stopped.
-        await fs.writeFile(layout(ctx).instanceYaml, vmYaml(ctx, stamp.image, hostFolders))
+        await fs.writeFile(layout(ctx).instanceYaml, yaml)
         ctx.log(`start: starting the virtual machine with ${hostFolders.length} shared folder(s)`)
         const started = await limactl(ctx, ['start', INSTANCE, '--tty=false'], LIMITS.boot, signal)
         goOn()

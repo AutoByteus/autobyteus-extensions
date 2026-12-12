@@ -328,6 +328,32 @@ test('start shares the host folders and answers the endpoint; a running machine 
   await assert.rejects(part.actions.start(ctx, { json: { hostFolders: [{ path: 'relative', writable: true, mountPoint: '/host/w/x' }] } }), /start needs hostFolders/)
 })
 
+test('CRR-003 CR-6: a running machine with other folders stops, gets its new lima.yaml and boots; with the same folders it answers at once', async () => {
+  const ctx = await installed()
+  const part = engine()
+  // A machine left running with two folders (as a start that failed after the boot leaves it).
+  await part.actions.start(ctx, { json: { hostFolders: FOLDERS.slice(0, 2) } })
+  const yamlOf = () => fs.readFile(path.join(ctx.shortDir, 'c', 'lima.yaml'), 'utf8')
+  const restarts = async (hostFolders) => {
+    await fs.rm(fake(ctx, 'calls.log'))
+    await part.actions.start(ctx, { json: { hostFolders } })
+    return limaCalls(ctx)
+  }
+  // A folder added: the machine starts again with three.
+  assert.deepEqual(await restarts(FOLDERS), ['limactl stop c', 'limactl start c --tty=false'])
+  assert.ok((await yamlOf()).includes('mountPoint: "/host/w/Users/ann/.autobyteus/server-data/computers"'))
+  assert.ok(ctx.logs.includes('start: the running virtual machine shares other folders; it starts again with these'))
+  // The same folders: no restart.
+  assert.deepEqual(await restarts(FOLDERS), [])
+  // An access changed, and a folder removed: each starts it again, and the machine shares exactly what it was given.
+  const readOnly = FOLDERS.map((folder, index) => (index === 0 ? { ...folder, writable: false, mountPoint: '/host/r/Users/ann/AutoByteus-Shared' } : folder))
+  assert.deepEqual(await restarts(readOnly), ['limactl stop c', 'limactl start c --tty=false'])
+  assert.ok((await yamlOf()).includes('- location: "/Users/ann/AutoByteus-Shared"\n  mountPoint: "/host/r/Users/ann/AutoByteus-Shared"\n  writable: false'))
+  assert.deepEqual(await restarts(readOnly.slice(1)), ['limactl stop c', 'limactl start c --tty=false'])
+  assert.ok(!(await yamlOf()).includes('AutoByteus-Shared'))
+  assert.deepEqual(await part.status(ctx), { ready: true, message: TEXT.running })
+})
+
 test('C-2: a mount point that is not a normalized path under /host/r/ or /host/w/ refuses the start before the machine starts', async () => {
   const ctx = await installed()
   const part = engine()
