@@ -1,5 +1,5 @@
-// The Computer Engine's server part (id `computer-engine`; AutoByteus extension contract, version 3, §4;
-// `provides: "computer-engine"`, autobyteus-770 C-2).
+// The Computer Engine's server part (id `computer-engine`; AutoByteus extension contract, version 4, §4;
+// `provides: "computer-engine"`, autobyteus-770 C-2, autobyteus-808 C-2).
 //
 // It runs computers for the user and his agents in a small Linux virtual machine on this computer: Lima (vz) with
 // Docker Engine inside, rootful, from Docker's static files. Nothing is installed outside ctx.dir and ctx.shortDir; no

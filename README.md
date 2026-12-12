@@ -24,7 +24,7 @@ scripts/                pack, check-catalog, sign-catalog
 | `voice-input` | the desktop app's own node | the voice runtime (pinned 0.3.2, `AutoByteus/autobyteus-voice-runtime`) and its speech model |
 | Tailscale (`private-network-tailscale`) | every node | the AutoByteus Tailscale program (pinned 0.2.0, `AutoByteus/autobyteus-tailscale`): this node joins the owner's tailnet as a machine of its own; `provides: "private-network"` |
 | Your VPN (`private-network-own-vpn`) | every node not in a container | nothing: it uses the VPN this computer is already on (WireGuard, OpenVPN, …); `provides: "private-network"`, `networkKind: "routed"`, contract version 2 |
-| Computer Engine (`computer-engine`) | every node not in a container, Apple silicon Macs | about 1 GB, each pinned by SHA-256: Lima 2.3.1, the Ubuntu 26.04 cloud image, Docker Engine and CLI 29.10.2; about 4 GB of disk after Install, growing with computers' images to 100 GB at most, freed by Remove; `provides: "computer-engine"`, contract version 3 |
+| Computer Engine (`computer-engine`) | every node not in a container, Apple silicon Macs | about 1 GB, each pinned by SHA-256: Lima 2.3.1, the Ubuntu 26.04 cloud image, Docker Engine and CLI 29.10.2; about 4 GB of disk after Install, growing with computers' images to 100 GB at most, freed by Remove; `provides: "computer-engine"`, contract version 4 |
 
 ### Your VPN (`private-network-own-vpn`): a routed network provider
 
@@ -58,8 +58,9 @@ already controls that computer.
 
 ### Computer Engine (`computer-engine`): the virtual machine agents' computers run in
 
-Contract version 3 (autobyteus-770): the role `computer-engine`. AutoByteus core starts the engine with the first
-computer (`start { hostFolders }`, answered with the engine's `dockerCommand`, `dockerHost` and `dockerConfig`) and stops
+Contract version 4 (autobyteus-808): the role `computer-engine`, whose `start` gets the folders the node lists, each
+with its `mountPoint` (version 3, autobyteus-770, sent the broad roots without one and is no longer accepted for this
+role). AutoByteus core starts the engine with the first computer (`start { hostFolders }`, answered with the engine's `dockerCommand`, `dockerHost` and `dockerConfig`) and stops
 it after the last (`stop {}`); an older AutoByteus shows "Needs a newer AutoByteus". The part runs Lima (vz) with
 rootful Docker Engine inside: the machine in `ctx.shortDir` (`LIMA_HOME`, the instance `c`: its sockets must stay under
 macOS's 104 bytes; a folder still too long is refused at Install before any download), everything else in `ctx.dir`
@@ -79,7 +80,7 @@ no action: it cancels a `start`, joins and forces a `stop`, and otherwise is gra
 within core's 5 s. An extension developer can set
 `AUTOBYTEUS_COMPUTER_ENGINE_DOWNLOADS` in the node's environment: a folder holding the pinned files under their
 `PINS[].file` names, each still checked against its pin. `scripts/lib/extension-package.mjs` allows `provides:
-"computer-engine"` only with contract version 3. Its page lists what it brought and their licences.
+"computer-engine"` only with contract version 4. Its page lists what it brought and their licences.
 
 ## Tests
 
@@ -101,8 +102,8 @@ right after it (autobyteus-737, DEC-737-13). A package whose `PROGRAM_SHA256` st
 is released first; then the package (`private-network-own-vpn-v1.0.0`), then its catalog entry: its `extension.json`
 fields (`provides`, `networkKind` and `needsHostNetwork` included) plus `packageUrl` and `sha256` from that release.
 
-**The Computer Engine's order** (each step on the founder's word): the AutoByteus app that reads contract version 3 and
-runs computers in it (autobyteus-770) is released first; then the package (`computer-engine-v1.0.0`), then its catalog
+**The Computer Engine's order** (each step on the founder's word): the AutoByteus app that reads contract version 4 and
+gives each shared folder its mount point (autobyteus-808) is released first; then the package (`computer-engine-v1.0.0`), then its catalog
 entry: its `extension.json` fields (`provides` included) plus `packageUrl` and `sha256` from that release.
 
 1. **A package.** Raise the version in `<id>/extension.json`, merge, then push the tag `<id>-v<version>` (for example

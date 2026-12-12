@@ -23,10 +23,10 @@ export function checkDescription(description, where) {
   if (description?.needsHostNetwork !== undefined && (typeof description.needsHostNetwork !== 'boolean' || description.contractVersion < 2)) {
     problems.push('needsHostNetwork')
   }
-  // A role a node fills (autobyteus-661); `computer-engine` (autobyteus-770) needs contract version 3, so an older
-  // AutoByteus, which would keep using Docker Desktop, shows "Needs a newer AutoByteus" instead of installing it.
+  // A role a node fills (autobyteus-661); `computer-engine` needs contract version 4 (autobyteus-808: `start`'s folders
+  // carry `mountPoint`), so an older AutoByteus, which would send the broad roots, shows "Needs a newer AutoByteus".
   if (description?.provides !== undefined && !(description.provides === 'private-network'
-    || (description.provides === 'computer-engine' && description.contractVersion >= 3))) {
+    || (description.provides === 'computer-engine' && description.contractVersion >= 4))) {
     problems.push('provides')
   }
   if (problems.length) throw new Error(`${where}: invalid ${problems.join(', ')}`)

@@ -1,4 +1,4 @@
-// The Computer Engine's server part (id `computer-engine`, contract version 3, `provides: "computer-engine"`,
+// The Computer Engine's server part (id `computer-engine`, contract version 4, `provides: "computer-engine"`,
 // autobyteus-770 C-1, C-2; autobyteus-808 C-2 `mountPoint`, C-D stamp, DS-015 in-place update) with test pins: small
 // files whose Lima tarball holds a scripted `limactl` and whose CLI tarball holds a scripted `docker` (each version's
 // script carries its own `# version` line). The scripts keep the machine's state in its folder and log every call to a folder
@@ -118,11 +118,11 @@ const installed = async (pins = PINS_A) => {
   return ctx
 }
 
-test('the description: contract version 3, provides computer-engine, every node, Apple silicon Macs only', async () => {
+test('the description: contract version 4, provides computer-engine, every node, Apple silicon Macs only', async () => {
   const description = checkDescription(JSON.parse(await fs.readFile('computer-engine/extension.json', 'utf8')), 'computer-engine')
   assert.equal(description.id, 'computer-engine')
   assert.equal(description.name, 'Computer Engine')
-  assert.equal(description.contractVersion, 3)
+  assert.equal(description.contractVersion, 4)
   assert.equal(description.provides, 'computer-engine')
   assert.equal(description.offeredOn, 'every-node')
   assert.deepEqual(description.platforms, ['darwin-arm64'])
@@ -133,7 +133,9 @@ test('the description: contract version 3, provides computer-engine, every node,
   assert.match(description.description, /uses about 4 GB of disk; .* to 100 GB at most, and Remove frees it all\./)
   assert.match(description.translations['zh-CN'].description, /占用约 4 GB 磁盘.*最多 100 GB，移除后全部释放/)
   assert.equal(description.translations['zh-CN'].name, '计算机引擎')
-  // The role needs contract version 3 (an older AutoByteus would keep using Docker Desktop); no unknown role.
+  // The role needs contract version 4 (autobyteus-808 SR-027): the released apps at 3 send the broad roots without
+  // `mountPoint`, so the packer refuses the engine at 3 or lower; no unknown role.
+  assert.throws(() => checkDescription({ ...description, contractVersion: 3 }, 'v3'), /invalid provides/)
   assert.throws(() => checkDescription({ ...description, contractVersion: 2 }, 'v2'), /invalid provides/)
   assert.throws(() => checkDescription({ ...description, provides: 'something-else' }, 'role'), /invalid provides/)
 })
