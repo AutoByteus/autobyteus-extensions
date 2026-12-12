@@ -213,6 +213,8 @@ export function createComputerEngine({ pins = PINS, env = process.env } = {}) {
   // (DEC-022): a machine keeps the one it was made from.
   const PROGRAMS = ['lima', 'cli', 'engine']
   const ownPins = Object.fromEntries(PROGRAMS.map((name) => [name, pins[name].sha256]))
+  /** A program an update has begun to replace (C-D, SR-025): equal to no pin, so no version reads as set up. */
+  const REPLACING = 'replacing'
   const limactl = (ctx, args, timeoutMs, signal) => {
     const l = layout(ctx)
     // Only what limactl needs; HOME in ctx.dir and LIMA_HOME in ctx.shortDir, so nothing lands in ~/.lima or
@@ -234,7 +236,12 @@ export function createComputerEngine({ pins = PINS, env = process.env } = {}) {
       return null
     }
   }
-  const writeStamp = (ctx, image) => fs.writeFile(layout(ctx).stamp, `${JSON.stringify({ pins: ownPins, image }, null, 2)}\n`)
+  /** Atomic (SR-025): a write cut short leaves the earlier stamp, never a torn one that `install` would take for none. */
+  const writeStamp = async (ctx, stampPins, image) => {
+    const file = layout(ctx).stamp
+    await fs.writeFile(`${file}.tmp`, `${JSON.stringify({ pins: stampPins, image }, null, 2)}\n`)
+    await fs.rename(`${file}.tmp`, file)
+  }
   const changedPrograms = (stamp) => PROGRAMS.filter((name) => stamp.pins[name] !== ownPins[name])
   /** The stamp when this version's programs are set up, else null. */
   const setUpStamp = async (ctx) => {
@@ -445,7 +452,7 @@ export function createComputerEngine({ pins = PINS, env = process.env } = {}) {
       ctx.log('install: installing Docker in the virtual machine')
       await engineIntoVm(ctx, provisionScript(), 'installed')
       await stopVm(ctx, { gracefulMs: LIMITS.stopGraceful, forcedMs: LIMITS.stopForced })
-      await writeStamp(ctx, { file: pins.image.file, sha256: pins.image.sha256 })
+      await writeStamp(ctx, ownPins, { file: pins.image.file, sha256: pins.image.sha256 })
       ctx.log('install: the virtual machine is set up and stopped')
     } catch (error) {
       await deleteVm(ctx).catch(() => undefined)
@@ -460,11 +467,13 @@ export function createComputerEngine({ pins = PINS, env = process.env } = {}) {
   /**
    * An update (DS-015, autobyteus-808): only the changed programs are replaced; the machine, its disk, the
    * computers' volumes and its image are kept. A newer Docker Engine goes into the machine, started without shared
-   * folders, and the machine is stopped again. The stamp last: an update cut short is done again by the next install.
+   * folders, and the machine is stopped again. Before the first replacement the stamp marks the changed programs
+   * `"replacing"` (SR-025): no version then reads as set up until the full stamp, last; the next install does it again.
    */
   const updateInPlace = async (ctx, stamp) => {
     const changed = changedPrograms(stamp)
     ctx.log(`install: updating ${changed.map((name) => pins[name].label).join(', ')}; the virtual machine is kept`)
+    await writeStamp(ctx, { ...stamp.pins, ...Object.fromEntries(changed.map((name) => [name, REPLACING])) }, stamp.image)
     for (const name of changed.filter((name) => name !== 'engine')) {
       ctx.progress({ message: `Updating to ${pins[name].label}`, percent: null })
       await placeProgram(ctx, name)
@@ -483,7 +492,7 @@ export function createComputerEngine({ pins = PINS, env = process.env } = {}) {
       }
       await stopVm(ctx, { gracefulMs: LIMITS.stopGraceful, forcedMs: LIMITS.stopForced })
     }
-    await writeStamp(ctx, stamp.image)
+    await writeStamp(ctx, ownPins, stamp.image)
     ctx.log('install: updated; the virtual machine is kept and stopped')
   }
 

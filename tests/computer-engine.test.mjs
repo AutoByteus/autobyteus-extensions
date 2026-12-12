@@ -3,7 +3,8 @@
 // files whose Lima tarball holds a scripted `limactl` and whose CLI tarball holds a scripted `docker` (each version's
 // script carries its own `# version` line). The scripts keep the machine's state in its folder and log every call to a folder
 // beside ctx.dir (`fake/`), whose files also steer them: `fail-<command>` (its text is the error; `fail-docker` makes
-// Docker not answer), `hang-start` (seconds), `hang-stop`. No virtual machine, download or Docker is used.
+// Docker not answer), `hang-start` (seconds), `hang-stop`; a boot of the kept machine copies the stamp it finds to
+// `stamp-at-boot.json`. No virtual machine, download or Docker is used.
 import assert from 'node:assert/strict'
 import { execFileSync, spawnSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
@@ -22,6 +23,7 @@ fail() { if [[ -f "$fake/fail-$1" ]]; then cat "$fake/fail-$1" >&2; exit 1; fi; 
 case "$1" in
   list) if [[ -f "$inst/status" ]]; then printf '{"name":"c","status":"%s"}\\n' "$(cat "$inst/status")"; fi; exit 0;;
   start)
+    if [[ "$2" != "--name" ]]; then cp "$fake/../data/engine.json" "$fake/stamp-at-boot.json" 2>/dev/null || true; fi
     fail start
     if [[ "$2" == "--name" ]]; then mkdir -p "$inst"; cp "$5" "$inst/lima.yaml"; fi
     if [[ ! -d "$inst" ]]; then echo "instance c does not exist" >&2; exit 1; fi
@@ -47,7 +49,7 @@ echo 29.10.2
 let root, files, n = 0
 const sha256 = async (file) => createHash('sha256').update(await fs.readFile(file)).digest('hex')
 const pinOf = async (label, file) => ({ label, file, url: `https://example.invalid/${file}`, sha256: await sha256(path.join(files, file)) })
-let PINS_A, PINS_B, PINS_NEW
+let PINS_A, PINS_B, PINS_NEW, CLI_BROKEN
 
 before(async () => {
   // A short root: the machine's socket paths must stay under macOS's 104 bytes (os.tmpdir() is long on macOS).
@@ -64,6 +66,10 @@ before(async () => {
     execFileSync('/usr/bin/tar', ['-czf', path.join(files, `cli${suffix}.tgz`), '-C', path.join(root, 'stage-cli'), 'docker'])
   }
   await fs.writeFile(path.join(files, 'engine-2.tgz'), 'newer docker engine files')
+  // A CLI archive without its `docker/` folder: its replacement fails between its two renames (SR-025).
+  await fs.mkdir(path.join(root, 'stage-broken', 'other'), { recursive: true })
+  await fs.writeFile(path.join(root, 'stage-broken', 'other', 'docker'), 'not here')
+  execFileSync('/usr/bin/tar', ['-czf', path.join(files, 'cli-broken.tgz'), '-C', path.join(root, 'stage-broken'), 'other'])
   await fs.writeFile(path.join(files, 'image-1.img'), 'a guest image')
   await fs.writeFile(path.join(files, 'image-2.img'), 'a newer guest image')
   await fs.writeFile(path.join(files, 'engine.tgz'), 'docker engine files')
@@ -72,6 +78,7 @@ before(async () => {
   PINS_B = { ...PINS_A, image: await pinOf('Ubuntu', 'image-2.img') }
   PINS_NEW = { lima: await pinOf('Lima 2', 'lima-2.tar.gz'), image: PINS_B.image, engine: await pinOf('Docker Engine 2', 'engine-2.tgz'),
     cli: await pinOf('Docker CLI 2', 'cli-2.tgz') }
+  CLI_BROKEN = await pinOf('Docker CLI 3', 'cli-broken.tgz')
 })
 after(async () => { if (root) await fs.rm(root, { recursive: true, force: true }) })
 
@@ -99,6 +106,11 @@ const FOLDERS = [{ path: '/Users/ann/AutoByteus-Shared', writable: true, mountPo
 const stampOf = (pins, image = pins.image) => ({
   pins: { lima: pins.lima.sha256, cli: pins.cli.sha256, engine: pins.engine.sha256 }, image: { file: image.file, sha256: image.sha256 },
 })
+/** The stamp an update leaves once it has begun to replace `names` (C-D, SR-025): those `"replacing"`, the rest kept. */
+const markedOf = (pins, names) => {
+  const kept = stampOf(pins)
+  return { ...kept, pins: { ...kept.pins, ...Object.fromEntries(names.map((name) => [name, 'replacing'])) } }
+}
 const versionOf = async (file) => (await fs.readFile(file, 'utf8')).match(/# version (\d)/)[1]
 const installed = async (pins = PINS_A) => {
   const ctx = await newCase()
@@ -274,7 +286,7 @@ test('an Update with only a new Lima swaps it without starting the machine; a ne
   assert.deepEqual((await fs.readdir(path.join(ctx.dir, 'downloads'))).sort(), ['cli.tgz', 'engine.tgz', 'image-1.img', 'lima-2.tar.gz'])
 })
 
-test('an Update whose Docker step fails: the machine stopped by force and kept, the stamp unchanged; the next Update finishes it', async () => {
+test('an Update whose Docker step fails: the machine stopped by force and kept, the stamp marks what it replaced; the next Update finishes it', async () => {
   const ctx = await installed(PINS_A)
   await fs.rm(fake(ctx, 'calls.log'))
   await steer(ctx, 'fail-shell', 'systemctl: unit docker.service not found')
@@ -282,12 +294,76 @@ test('an Update whose Docker step fails: the machine stopped by force and kept, 
   await unsteer(ctx, 'fail-shell')
   assert.deepEqual((await limaCalls(ctx)).slice(-1), ['limactl stop --force c'])
   assert.ok(!(await limaCalls(ctx)).includes('limactl delete --force c'))
-  assert.deepEqual(await stamp(ctx), stampOf(PINS_A))
+  // SR-025 (AR27-005): Lima and the CLI were replaced, the engine maybe: no version may certify them.
+  assert.deepEqual(await stamp(ctx), markedOf(PINS_A, ['lima', 'cli', 'engine']))
   assert.equal(await exists(path.join(ctx.shortDir, 'c')), true)
-  // The old version is still set up (core keeps it when an update fails) and starts.
-  assert.deepEqual(await engine(PINS_A).status(ctx), { ready: true, message: TEXT.stopped })
+  for (const pins of [PINS_A, PINS_NEW]) assert.deepEqual(await engine(pins).status(ctx), { ready: false, message: TEXT.notSetUp })
+  await assert.rejects(engine(PINS_A).actions.start(ctx, { json: { hostFolders: FOLDERS } }), { message: TEXT.notSetUp })
+  await fs.rm(fake(ctx, 'calls.log'))
   await engine(PINS_NEW).install(ctx)
+  assert.ok(!(await limaCalls(ctx)).some((line) => line.startsWith('limactl delete')))
   assert.deepEqual(await stamp(ctx), stampOf(PINS_NEW, PINS_A.image))
+  assert.deepEqual(await engine(PINS_NEW).status(ctx), { ready: true, message: TEXT.stopped })
+})
+
+test('SR-025: an Update cut short inside a program\'s replacement: the stamp already marks both programs; the retry keeps the machine and finishes', async () => {
+  const ctx = await installed(PINS_A)
+  const disk = path.join(ctx.shortDir, 'c', 'diffdisk')
+  await fs.writeFile(disk, 'the computers\' volumes')
+  await fs.rm(fake(ctx, 'calls.log'))
+  // Lima is replaced first; the CLI's archive has no docker/ folder, so its replacement stops between its two renames.
+  await assert.rejects(engine({ ...PINS_A, lima: PINS_NEW.lima, cli: CLI_BROKEN }).install(ctx), /ENOENT/)
+  assert.equal(await versionOf(path.join(ctx.dir, 'lima', 'bin', 'limactl')), '2')
+  assert.equal(await exists(path.join(ctx.dir, 'docker')), false)
+  assert.deepEqual(await stamp(ctx), markedOf(PINS_A, ['lima', 'cli']))
+  assert.deepEqual(await engine(PINS_A).status(ctx), { ready: false, message: TEXT.notSetUp })
+  await assert.rejects(engine(PINS_A).actions.start(ctx, { json: { hostFolders: FOLDERS } }), { message: TEXT.notSetUp })
+  const retry = { ...PINS_A, lima: PINS_NEW.lima, cli: PINS_NEW.cli }
+  await engine(retry).install(ctx)
+  assert.deepEqual(await limaCalls(ctx), [])
+  assert.equal(await versionOf(path.join(ctx.dir, 'docker', 'docker')), '2')
+  assert.deepEqual((await fs.readdir(ctx.dir)).filter((name) => /\.(new|old|tmp)$/.test(name)), [])
+  assert.equal(await fs.readFile(disk, 'utf8'), 'the computers\' volumes')
+  assert.deepEqual(await stamp(ctx), stampOf(retry, PINS_A.image))
+  assert.deepEqual(await engine(retry).status(ctx), { ready: true, message: TEXT.stopped })
+})
+
+test('SR-025: a new engine alone: the stamp is marked before the machine boots; a machine that does not boot is kept, and the retry boots it and finishes', async () => {
+  const ctx = await installed(PINS_A)
+  const newEngine = { ...PINS_A, engine: PINS_NEW.engine }
+  await fs.rm(fake(ctx, 'calls.log'))
+  await steer(ctx, 'fail-start', 'did not receive an event with the "running" status')
+  await assert.rejects(engine(newEngine).install(ctx), /The virtual machine did not start: did not receive an event/)
+  await unsteer(ctx, 'fail-start')
+  assert.deepEqual(JSON.parse(await fs.readFile(fake(ctx, 'stamp-at-boot.json'), 'utf8')), markedOf(PINS_A, ['engine']))
+  assert.deepEqual(await stamp(ctx), markedOf(PINS_A, ['engine']))
+  assert.ok(!(await limaCalls(ctx)).some((line) => line.startsWith('limactl delete')))
+  assert.deepEqual(await engine(PINS_A).status(ctx), { ready: false, message: TEXT.notSetUp })
+  await fs.rm(fake(ctx, 'calls.log'))
+  await engine(newEngine).install(ctx)
+  assert.deepEqual(await limaCalls(ctx), [
+    'limactl start c --tty=false',
+    `limactl copy ${path.join(ctx.dir, 'downloads', 'engine-2.tgz')} c:/tmp/docker-linux.tgz`,
+    'limactl shell c sudo sh -c set -eu',
+    'limactl stop c',
+  ])
+  assert.deepEqual(await stamp(ctx), stampOf(newEngine))
+})
+
+test('SR-025: the stamp is replaced by a rename, never written in place; a write cut short leaves the earlier stamp', async () => {
+  const ctx = await installed(PINS_A)
+  const file = path.join(ctx.dir, 'engine.json')
+  const before = (await fs.stat(file)).ino
+  await engine({ ...PINS_A, lima: PINS_NEW.lima }).install(ctx)
+  assert.notEqual((await fs.stat(file)).ino, before)
+  assert.equal(await exists(`${file}.tmp`), false)
+  // A write cut short: only the temporary file is torn; the stamp is the earlier one and the machine is kept.
+  await fs.writeFile(`${file}.tmp`, '{"pins":{"li')
+  assert.deepEqual(await engine({ ...PINS_A, lima: PINS_NEW.lima }).status(ctx), { ready: true, message: TEXT.stopped })
+  await fs.rm(fake(ctx, 'calls.log'))
+  await engine({ ...PINS_A, cli: PINS_NEW.cli }).install(ctx)
+  assert.ok(!(await limaCalls(ctx)).some((line) => line.startsWith('limactl delete')))
+  assert.deepEqual(await stamp(ctx), stampOf({ ...PINS_A, cli: PINS_NEW.cli }))
 })
 
 test('a stamp of the unreleased 770 shape (no image) reads as not set up: Install sets the machine up again', async () => {

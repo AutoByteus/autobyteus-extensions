@@ -66,10 +66,13 @@ macOS's 104 bytes; a folder still too long is refused at Install before any down
 (`HOME` too), so nothing lands in `~/.lima`; its Docker
 CLI uses its own config folder, never the user's `~/.docker`. `computer-engine/server/index.mjs` pins every file it
 downloads (`PINS`: URL and SHA-256 from each upstream's checksums). Install order: an earlier install that did not finish
-(no stamp `engine.json`) is cleared first; every pin is downloaded and checked before anything running is touched; only
-when the stamp's pins differ is the machine deleted, created and provisioned offline, stopped, and the stamp written;
-downloads of other pins are deleted. So an Update whose download fails leaves the old machine working, and one that fails
-later leaves the old version "Not set up: update it again in Settings → Extensions." `start` and `stop` run in call
+(no valid stamp `engine.json`) is cleared first; every pin is downloaded and checked before anything running is touched.
+Without a stamp the machine is created and provisioned offline, stopped, and the stamp written. With one, the machine,
+its disk and its image are kept (autobyteus-808): only the programs whose pins differ are replaced in place, and before
+the first replacement the stamp marks them `"replacing"`; the full stamp is written last. Every stamp write is a
+temporary file renamed over `engine.json`, so a write cut short leaves the earlier stamp. Downloads of other pins are
+deleted. So an Update whose download fails leaves the old version working, and one that fails after the marker leaves
+every version "Not set up: update it again in Settings → Extensions." until an Update succeeds. `start` and `stop` run in call
 order, except that a stop never waits behind a `start`: it cancels it (its `limactl` process group killed, the wait for
 Docker ended) and stops the machine by force. The part's `stop(ctx)` (the node's stop, Off, Update, Remove) waits behind
 no action: it cancels a `start`, joins and forces a `stop`, and otherwise is graceful for 3 s, then forced; always
