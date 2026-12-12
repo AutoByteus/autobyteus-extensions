@@ -20,9 +20,10 @@ li{margin:2px 0}
 <div class="stack">
   <section>
     <h3>How it works</h3>
-    <p class="muted">Agents' computers run in a small Linux virtual machine on this computer. It starts when an agent creates
-      a computer and stops when the last computer is removed. It sees only the folders computers may share
-      (/Users, /Volumes and /private, read-only) and the node's computers folder.</p>
+    <p class="muted">Computers run in a small Linux virtual machine on this computer. It starts with the first
+      computer and stops when none is running. It sees only your AutoByteus-Shared folder, the folders you add to Shared
+      folders, and each computer's own workspace. A computer sees only the folders it was given, with the access
+      you chose.</p>
   </section>
   <section>
     <h3>What it brought to this computer</h3>
@@ -35,5 +36,10 @@ li{margin:2px 0}
     </ul>
   </section>
 </div>
+<script>
+// The page tells its frame how tall it is (contract §5), as the other extensions' pages do.
+const tellHeight = () => parent.postMessage({ resize: { height: Math.ceil(document.documentElement.getBoundingClientRect().height) } }, '*');
+new ResizeObserver(tellHeight).observe(document.documentElement);
+</script>
 </body>
 </html>

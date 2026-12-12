@@ -1,6 +1,7 @@
 // The Computer Engine's server part (id `computer-engine`, contract version 3, `provides: "computer-engine"`,
-// autobyteus-770 C-1, C-2) with test pins: small files whose Lima tarball holds a scripted `limactl` and whose CLI
-// tarball holds a scripted `docker`. The scripts keep the machine's state in its folder and log every call to a folder
+// autobyteus-770 C-1, C-2; autobyteus-808 C-2 `mountPoint`, C-D stamp, DS-015 in-place update) with test pins: small
+// files whose Lima tarball holds a scripted `limactl` and whose CLI tarball holds a scripted `docker` (each version's
+// script carries its own `# version` line). The scripts keep the machine's state in its folder and log every call to a folder
 // beside ctx.dir (`fake/`), whose files also steer them: `fail-<command>` (its text is the error; `fail-docker` makes
 // Docker not answer), `hang-start` (seconds), `hang-stop`. No virtual machine, download or Docker is used.
 import assert from 'node:assert/strict'
@@ -46,7 +47,7 @@ echo 29.10.2
 let root, files, n = 0
 const sha256 = async (file) => createHash('sha256').update(await fs.readFile(file)).digest('hex')
 const pinOf = async (label, file) => ({ label, file, url: `https://example.invalid/${file}`, sha256: await sha256(path.join(files, file)) })
-let PINS_A, PINS_B
+let PINS_A, PINS_B, PINS_NEW
 
 before(async () => {
   // A short root: the machine's socket paths must stay under macOS's 104 bytes (os.tmpdir() is long on macOS).
@@ -55,16 +56,22 @@ before(async () => {
   await fs.mkdir(path.join(root, 'stage-lima', 'bin'), { recursive: true })
   await fs.mkdir(path.join(root, 'stage-cli', 'docker'), { recursive: true })
   await fs.mkdir(files, { recursive: true })
-  await fs.writeFile(path.join(root, 'stage-lima', 'bin', 'limactl'), LIMACTL, { mode: 0o755 })
-  await fs.writeFile(path.join(root, 'stage-cli', 'docker', 'docker'), DOCKER, { mode: 0o755 })
-  execFileSync('/usr/bin/tar', ['-czf', path.join(files, 'lima.tar.gz'), '-C', path.join(root, 'stage-lima'), 'bin'])
-  execFileSync('/usr/bin/tar', ['-czf', path.join(files, 'cli.tgz'), '-C', path.join(root, 'stage-cli'), 'docker'])
+  for (const version of ['1', '2']) {
+    await fs.writeFile(path.join(root, 'stage-lima', 'bin', 'limactl'), `${LIMACTL}# version ${version}\n`, { mode: 0o755 })
+    await fs.writeFile(path.join(root, 'stage-cli', 'docker', 'docker'), `${DOCKER}# version ${version}\n`, { mode: 0o755 })
+    const suffix = version === '1' ? '' : '-2'
+    execFileSync('/usr/bin/tar', ['-czf', path.join(files, `lima${suffix}.tar.gz`), '-C', path.join(root, 'stage-lima'), 'bin'])
+    execFileSync('/usr/bin/tar', ['-czf', path.join(files, `cli${suffix}.tgz`), '-C', path.join(root, 'stage-cli'), 'docker'])
+  }
+  await fs.writeFile(path.join(files, 'engine-2.tgz'), 'newer docker engine files')
   await fs.writeFile(path.join(files, 'image-1.img'), 'a guest image')
   await fs.writeFile(path.join(files, 'image-2.img'), 'a newer guest image')
   await fs.writeFile(path.join(files, 'engine.tgz'), 'docker engine files')
   const common = { lima: await pinOf('Lima', 'lima.tar.gz'), engine: await pinOf('Docker Engine', 'engine.tgz'), cli: await pinOf('Docker CLI', 'cli.tgz') }
   PINS_A = { lima: common.lima, image: await pinOf('Ubuntu', 'image-1.img'), engine: common.engine, cli: common.cli }
   PINS_B = { ...PINS_A, image: await pinOf('Ubuntu', 'image-2.img') }
+  PINS_NEW = { lima: await pinOf('Lima 2', 'lima-2.tar.gz'), image: PINS_B.image, engine: await pinOf('Docker Engine 2', 'engine-2.tgz'),
+    cli: await pinOf('Docker CLI 2', 'cli-2.tgz') }
 })
 after(async () => { if (root) await fs.rm(root, { recursive: true, force: true }) })
 
@@ -85,8 +92,14 @@ const steer = (ctx, name, text = '') => fs.writeFile(fake(ctx, name), text)
 const unsteer = (ctx, name) => fs.rm(fake(ctx, name), { force: true })
 const exists = (file) => fs.access(file).then(() => true, () => false)
 const stamp = async (ctx) => JSON.parse(await fs.readFile(path.join(ctx.dir, 'engine.json'), 'utf8').catch(() => 'null'))
-const FOLDERS = [{ path: '/Users', writable: false }, { path: '/Volumes', writable: false }, { path: '/private', writable: false },
-  { path: '/Users/ann/.autobyteus/server-data/computers', writable: true }]
+const FOLDERS = [{ path: '/Users/ann/AutoByteus-Shared', writable: true, mountPoint: '/host/w/Users/ann/AutoByteus-Shared' },
+  { path: '/Users/ann/Documents/Tax 2025', writable: false, mountPoint: '/host/r/Users/ann/Documents/Tax 2025' },
+  { path: '/Users/ann/.autobyteus/server-data/computers', writable: true, mountPoint: '/host/w/Users/ann/.autobyteus/server-data/computers' }]
+/** The stamp (C-D) of a machine made by `pins`, its image `image`. */
+const stampOf = (pins, image = pins.image) => ({
+  pins: { lima: pins.lima.sha256, cli: pins.cli.sha256, engine: pins.engine.sha256 }, image: { file: image.file, sha256: image.sha256 },
+})
+const versionOf = async (file) => (await fs.readFile(file, 'utf8')).match(/# version (\d)/)[1]
 const installed = async (pins = PINS_A) => {
   const ctx = await newCase()
   await engine(pins).install(ctx)
@@ -101,7 +114,9 @@ test('the description: contract version 3, provides computer-engine, every node,
   assert.equal(description.provides, 'computer-engine')
   assert.equal(description.offeredOn, 'every-node')
   assert.deepEqual(description.platforms, ['darwin-arm64'])
-  assert.match(description.description, /without Docker Desktop\. Downloads about 1 GB/)
+  assert.match(description.description, /^Runs computers for you and your agents .* without Docker Desktop\. Downloads about 1 GB/)
+  assert.match(description.description, /about 1\.2 GB, or 2\.3 GB with AutoByteus/)
+  assert.match(description.translations['zh-CN'].description, /为你和你的智能体运行计算机/)
   // REQ-004: the card states the disk it may use before Install (CRR-001 F-2)
   assert.match(description.description, /uses about 4 GB of disk; .* to 100 GB at most, and Remove frees it all\./)
   assert.match(description.translations['zh-CN'].description, /占用约 4 GB 磁盘.*最多 100 GB，移除后全部释放/)
@@ -121,6 +136,11 @@ test('the package packs with the contract layout; every pin is an https URL with
     assert.match(pin.url, /^https:\/\//)
   }
   assert.equal(typeof realPart.install, 'function')
+  // The page tells its frame its height (contract §5) and says what the machine sees (autobyteus-808 flow §7).
+  const page = await fs.readFile('computer-engine/ui/index.html', 'utf8')
+  assert.match(page, /parent\.postMessage\(\{ resize: \{ height:/)
+  assert.match(page, /It sees only your AutoByteus-Shared folder, the folders you add to Shared\s+folders, and each computer's own workspace\./)
+  assert.equal(TEXT.stopped, 'Stopped: starts when a computer starts')
   assert.deepEqual(Object.keys(realPart.actions).sort(), ['start', 'stop'])
 })
 
@@ -136,7 +156,7 @@ test('install: every pin downloaded and checked, the machine created and Docker 
   assert.match(provision, /\{"shutdown-timeout": 1\}' > \/etc\/docker\/daemon\.json/)
   assert.match(provision, /ExecStart=\/usr\/local\/bin\/dockerd/)
   assert.match(provision, /systemctl enable --now docker\.service/)
-  assert.deepEqual(await stamp(ctx), { pins: Object.fromEntries(Object.entries(PINS_A).map(([name, pin]) => [name, pin.sha256])) })
+  assert.deepEqual(await stamp(ctx), stampOf(PINS_A))
   assert.deepEqual((await fs.readdir(path.join(ctx.dir, 'downloads'))).sort(), ['cli.tgz', 'engine.tgz', 'image-1.img', 'lima.tar.gz'])
   const yaml = await fs.readFile(path.join(ctx.shortDir, 'c', 'lima.yaml'), 'utf8')
   assert.match(yaml, /vmType: vz/)
@@ -185,11 +205,11 @@ test('an Update whose download fails leaves the old machine and stamp; the old v
   const ctx = await installed(PINS_A)
   const before = await stamp(ctx)
   await fs.rm(fake(ctx, 'calls.log'))
-  const missing = { ...PINS_B, image: { ...PINS_B.image, file: 'not-there.img' } }
-  await assert.rejects(engine(missing).install(ctx), /Could not download Ubuntu/)
+  const missing = { ...PINS_NEW, engine: { ...PINS_NEW.engine, file: 'not-there.tgz' } }
+  await assert.rejects(engine(missing).install(ctx), /Could not download Docker Engine 2/)
   assert.deepEqual(await stamp(ctx), before)
   assert.deepEqual(await limaCalls(ctx), [])
-  assert.equal(await exists(path.join(ctx.dir, 'downloads', 'not-there.img.part')), false)
+  assert.equal(await exists(path.join(ctx.dir, 'downloads', 'not-there.tgz.part')), false)
   assert.deepEqual(await engine(PINS_A).actions.start(ctx, { json: { hostFolders: FOLDERS }, bytes: null }), {
     dockerCommand: path.join(ctx.dir, 'docker', 'docker'),
     dockerHost: `unix://${path.join(ctx.shortDir, 'c', 'sock', 'docker.sock')}`,
@@ -197,35 +217,92 @@ test('an Update whose download fails leaves the old machine and stamp; the old v
   })
 })
 
-test('an Update that fails after the old machine was deleted: the old version is not set up, its start says so', async () => {
+test('DS-015: an Update with new programs replaces them in place; the machine and its image are kept, the stamp last', async () => {
   const ctx = await installed(PINS_A)
-  await steer(ctx, 'fail-start', 'vz: the disk could not be created')
-  await assert.rejects(engine(PINS_B).install(ctx), /The virtual machine could not be created: vz: the disk could not be created/)
-  await unsteer(ctx, 'fail-start')
-  assert.equal(await stamp(ctx), null)
-  assert.equal(await exists(path.join(ctx.shortDir, 'c')), false)
-  const old = engine(PINS_A)
-  assert.deepEqual(await old.status(ctx), { ready: false, message: 'Not set up: update it again in Settings → Extensions.' })
-  await assert.rejects(old.actions.start(ctx, { json: { hostFolders: FOLDERS } }), { message: TEXT.notSetUp })
-  // Update again repairs it.
-  await engine(PINS_B).install(ctx)
-  assert.deepEqual(await engine(PINS_B).status(ctx), { ready: true, message: TEXT.stopped })
+  const disk = path.join(ctx.shortDir, 'c', 'diffdisk')
+  await fs.writeFile(disk, 'the computers\' volumes')
+  await fs.rm(fake(ctx, 'calls.log'))
+  ctx.progressed.length = 0
+  await engine(PINS_NEW).install(ctx)
+  // Only the programs were downloaded: the image is the machine's own (DEC-022), kept in downloads/.
+  assert.deepEqual((await fs.readdir(path.join(ctx.dir, 'downloads'))).sort(), ['cli-2.tgz', 'engine-2.tgz', 'image-1.img', 'lima-2.tar.gz'])
+  assert.equal(await versionOf(path.join(ctx.dir, 'lima', 'bin', 'limactl')), '2')
+  assert.equal(await versionOf(path.join(ctx.dir, 'docker', 'docker')), '2')
+  assert.deepEqual((await fs.readdir(ctx.dir)).filter((name) => /\.(new|old)$/.test(name)), [])
+  // The kept machine started (no shared folders), Docker replaced in it, Docker asked, the machine stopped; never deleted.
+  assert.deepEqual(await limaCalls(ctx), [
+    'limactl start c --tty=false',
+    `limactl copy ${path.join(ctx.dir, 'downloads', 'engine-2.tgz')} c:/tmp/docker-linux.tgz`,
+    'limactl shell c sudo sh -c set -eu',
+    'limactl stop c',
+  ])
+  const script = await fs.readFile(fake(ctx, 'provision.sh'), 'utf8')
+  assert.deepEqual(script.split('\n'), ['set -eu', 'systemctl stop docker.service',
+    'tar -xzf /tmp/docker-linux.tgz -C /usr/local/bin --strip-components=1', 'rm /tmp/docker-linux.tgz', 'systemctl start docker.service'])
+  assert.ok((await calls(ctx)).some((line) => line.startsWith('docker info')))
+  assert.equal(await fs.readFile(disk, 'utf8'), 'the computers\' volumes')
+  const yaml = await fs.readFile(path.join(ctx.shortDir, 'c', 'lima.yaml'), 'utf8')
+  assert.match(yaml, /mounts: \[\]/)
+  assert.ok(yaml.includes(`digest: "sha256:${PINS_A.image.sha256}"`))
+  assert.deepEqual(await stamp(ctx), stampOf(PINS_NEW, PINS_A.image))
+  assert.deepEqual(ctx.progressed.filter((value) => !value.message.startsWith('Downloading')).map((value) => value.message), [
+    'Updating to Lima 2', 'Updating to Docker CLI 2', 'Starting the virtual machine', 'Updating Docker in the virtual machine to Docker Engine 2'])
+  const part = engine(PINS_NEW)
+  assert.deepEqual(await part.status(ctx), { ready: true, message: TEXT.stopped })
+  await part.actions.start(ctx, { json: { hostFolders: FOLDERS } })
+  assert.ok((await fs.readFile(path.join(ctx.shortDir, 'c', 'lima.yaml'), 'utf8')).includes(`digest: "sha256:${PINS_A.image.sha256}"`))
+  // The old version is not set up any more.
+  assert.deepEqual(await engine(PINS_A).status(ctx), { ready: false, message: TEXT.notSetUp })
 })
 
-test('an Update with changed pins recreates the machine and drops the old downloads; with the same pins it keeps it', async () => {
+test('an Update with only a new Lima swaps it without starting the machine; a new image alone changes nothing', async () => {
   const ctx = await installed(PINS_A)
-  await fs.rm(fake(ctx, 'calls.log'))
-  await engine(PINS_B).install(ctx)
-  const lima = await limaCalls(ctx)
-  assert.deepEqual(lima.slice(0, 3), ['limactl stop --force c', 'limactl delete --force c', `limactl start --name c --tty=false ${path.join(ctx.dir, 'vm.yaml')}`])
-  assert.deepEqual((await fs.readdir(path.join(ctx.dir, 'downloads'))).sort(), ['cli.tgz', 'engine.tgz', 'image-2.img', 'lima.tar.gz'])
-  assert.equal((await stamp(ctx)).pins.image, PINS_B.image.sha256)
-
   await fs.rm(fake(ctx, 'calls.log'))
   ctx.logs.length = 0
   await engine(PINS_B).install(ctx)
   assert.deepEqual(await limaCalls(ctx), [])
-  assert.ok(ctx.logs.includes('install: the virtual machine is kept: its pinned files did not change'))
+  assert.ok(ctx.logs.includes('install: the virtual machine is kept: its programs did not change'))
+  assert.deepEqual(await stamp(ctx), stampOf(PINS_A))
+  assert.deepEqual((await fs.readdir(path.join(ctx.dir, 'downloads'))).sort(), ['cli.tgz', 'engine.tgz', 'image-1.img', 'lima.tar.gz'])
+
+  const newLima = { ...PINS_B, lima: PINS_NEW.lima }
+  await engine(newLima).install(ctx)
+  assert.deepEqual(await limaCalls(ctx), [])
+  assert.equal(await versionOf(path.join(ctx.dir, 'lima', 'bin', 'limactl')), '2')
+  assert.equal(await versionOf(path.join(ctx.dir, 'docker', 'docker')), '1')
+  assert.deepEqual(await stamp(ctx), stampOf(newLima, PINS_A.image))
+  assert.deepEqual((await fs.readdir(path.join(ctx.dir, 'downloads'))).sort(), ['cli.tgz', 'engine.tgz', 'image-1.img', 'lima-2.tar.gz'])
+})
+
+test('an Update whose Docker step fails: the machine stopped by force and kept, the stamp unchanged; the next Update finishes it', async () => {
+  const ctx = await installed(PINS_A)
+  await fs.rm(fake(ctx, 'calls.log'))
+  await steer(ctx, 'fail-shell', 'systemctl: unit docker.service not found')
+  await assert.rejects(engine(PINS_NEW).install(ctx), /Docker could not be updated in the virtual machine: systemctl: unit docker\.service not found/)
+  await unsteer(ctx, 'fail-shell')
+  assert.deepEqual((await limaCalls(ctx)).slice(-1), ['limactl stop --force c'])
+  assert.ok(!(await limaCalls(ctx)).includes('limactl delete --force c'))
+  assert.deepEqual(await stamp(ctx), stampOf(PINS_A))
+  assert.equal(await exists(path.join(ctx.shortDir, 'c')), true)
+  // The old version is still set up (core keeps it when an update fails) and starts.
+  assert.deepEqual(await engine(PINS_A).status(ctx), { ready: true, message: TEXT.stopped })
+  await engine(PINS_NEW).install(ctx)
+  assert.deepEqual(await stamp(ctx), stampOf(PINS_NEW, PINS_A.image))
+})
+
+test('a stamp of the unreleased 770 shape (no image) reads as not set up: Install sets the machine up again', async () => {
+  const ctx = await installed(PINS_A)
+  await fs.writeFile(path.join(ctx.dir, 'engine.json'), JSON.stringify({ pins: Object.fromEntries(Object.entries(PINS_A).map(([name, pin]) => [name, pin.sha256])) }))
+  assert.deepEqual(await engine().status(ctx), { ready: false, message: TEXT.notSetUp })
+  await assert.rejects(engine().actions.start(ctx, { json: { hostFolders: FOLDERS } }), { message: TEXT.notSetUp })
+  await fs.rm(fake(ctx, 'calls.log'))
+  await engine().install(ctx)
+  assert.deepEqual((await limaCalls(ctx)).slice(0, 3), ['limactl stop --force c', 'limactl delete --force c', `limactl start --name c --tty=false ${path.join(ctx.dir, 'vm.yaml')}`])
+  assert.deepEqual(await stamp(ctx), stampOf(PINS_A))
+  for (const broken of ['not json', '{"pins":{"lima":"a","cli":"b","engine":"c"},"image":{"file":1}}', 'null']) {
+    await fs.writeFile(path.join(ctx.dir, 'engine.json'), broken)
+    assert.deepEqual(await engine().status(ctx), { ready: false, message: TEXT.notSetUp })
+  }
 })
 
 test('start shares the host folders and answers the endpoint; a running machine answers at once; stop stops it', async () => {
@@ -235,8 +312,9 @@ test('start shares the host folders and answers the endpoint; a running machine 
   const endpoint = await part.actions.start(ctx, { json: { hostFolders: FOLDERS }, bytes: null })
   assert.equal(endpoint.dockerHost, `unix://${path.join(ctx.shortDir, 'c', 'sock', 'docker.sock')}`)
   const yaml = await fs.readFile(path.join(ctx.shortDir, 'c', 'lima.yaml'), 'utf8')
-  assert.ok(yaml.includes('- location: "/Users"\n  writable: false'))
-  assert.ok(yaml.includes('- location: "/Users/ann/.autobyteus/server-data/computers"\n  writable: true'))
+  assert.ok(yaml.includes('- location: "/Users/ann/Documents/Tax 2025"\n  mountPoint: "/host/r/Users/ann/Documents/Tax 2025"\n  writable: false'))
+  assert.ok(yaml.includes('- location: "/Users/ann/.autobyteus/server-data/computers"\n'
+    + '  mountPoint: "/host/w/Users/ann/.autobyteus/server-data/computers"\n  writable: true'))
   assert.deepEqual(await part.status(ctx), { ready: true, message: TEXT.running })
   await part.actions.start(ctx, { json: { hostFolders: FOLDERS } })
   assert.deepEqual(await limaCalls(ctx), ['limactl start c --tty=false'])
@@ -247,7 +325,22 @@ test('start shares the host folders and answers the endpoint; a running machine 
   assert.deepEqual(await part.status(ctx), { ready: true, message: TEXT.stopped })
   await part.actions.stop(ctx, { json: {} })
   assert.deepEqual(await limaCalls(ctx), ['limactl start c --tty=false', 'limactl stop c'])
-  await assert.rejects(part.actions.start(ctx, { json: { hostFolders: [{ path: 'relative', writable: true }] } }), /start needs hostFolders/)
+  await assert.rejects(part.actions.start(ctx, { json: { hostFolders: [{ path: 'relative', writable: true, mountPoint: '/host/w/x' }] } }), /start needs hostFolders/)
+})
+
+test('C-2: a mount point that is not a normalized path under /host/r/ or /host/w/ refuses the start before the machine starts', async () => {
+  const ctx = await installed()
+  const part = engine()
+  await fs.rm(fake(ctx, 'calls.log'))
+  for (const mountPoint of [undefined, '', 'host/r/Users/ann', '/host/x/Users/ann', '/host/r/', '/host/r', '/Users/ann', '/host/r/Users/../../etc',
+    '/host/w/Users/ann/..', '/host/r//Users', '/host/r/Users/./ann', 42]) {
+    const folders = [FOLDERS[0], { path: '/Users/ann', writable: false, mountPoint }]
+    await assert.rejects(part.actions.start(ctx, { json: { hostFolders: folders } }), /start refuses the mount point .*under \/host\/r\/ or \/host\/w\//,
+      `mount point ${JSON.stringify(mountPoint)}`)
+  }
+  assert.deepEqual(await limaCalls(ctx), [])
+  // A name with spaces and other letters is fine.
+  await part.actions.start(ctx, { json: { hostFolders: [{ path: '/Users/ann/Fotos 2025 é', writable: true, mountPoint: '/host/w/Users/ann/Fotos 2025 é' }] } })
 })
 
 /** Whether a process whose command line contains `text` runs (the scripted limactl's `sleep`, killed with its group). */
@@ -374,7 +467,7 @@ test('SR-007: the machine is in ctx.shortDir, so a long ctx.dir installs; nothin
   await engine().install(ctx)
   assert.equal(await exists(path.join(ctx.shortDir, 'c', 'lima.yaml')), true)
   assert.equal(await exists(path.join(dir, 'vm')), false)
-  assert.deepEqual((await stamp(ctx)).pins.image, PINS_A.image.sha256)
+  assert.deepEqual((await stamp(ctx)).image.sha256, PINS_A.image.sha256)
   const endpoint = await engine().actions.start(ctx, { json: { hostFolders: FOLDERS } })
   assert.equal(endpoint.dockerHost, `unix://${path.join(ctx.shortDir, 'c', 'sock', 'docker.sock')}`)
 })
