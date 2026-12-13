@@ -2,7 +2,7 @@
 
 AutoByteus's extensions: optional capabilities a node installs from Settings → Extensions. This repository holds every
 extension's package (one folder per extension) and the catalog AutoByteus trusts. AutoByteus installs only the
-extensions this catalog lists, signed with AutoByteus's catalog key (the extension contract, versions 1 to 3:
+extensions this catalog lists, signed with AutoByteus's catalog key (the extension contract, versions 1 to 4:
 AutoByteus's `autobyteus-server-ts/docs/modules/extensions.md`).
 
 Rule for every extension: anything valuable lives in the program it downloads or a service AutoByteus runs, never in
@@ -80,7 +80,7 @@ no action: it cancels a `start`, joins and forces a `stop`, and otherwise is gra
 within core's 5 s. An extension developer can set
 `AUTOBYTEUS_COMPUTER_ENGINE_DOWNLOADS` in the node's environment: a folder holding the pinned files under their
 `PINS[].file` names, each still checked against its pin. `scripts/lib/extension-package.mjs` allows `provides:
-"computer-engine"` only with contract version 4. Its page lists what it brought and their licences.
+"computer-engine"` only with contract version 4 or higher. Its page lists what it brought and their licences.
 
 ## Tests
 
