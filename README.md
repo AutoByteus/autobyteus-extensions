@@ -24,7 +24,7 @@ scripts/                pack, check-catalog, sign-catalog
 | `voice-input` | the desktop app's own node | the voice runtime (pinned 0.3.2, `AutoByteus/autobyteus-voice-runtime`) and its speech model |
 | Tailscale (`private-network-tailscale`) | every node | the AutoByteus Tailscale program (pinned 0.2.0, `AutoByteus/autobyteus-tailscale`): this node joins the owner's tailnet as a machine of its own; `provides: "private-network"` |
 | Your VPN (`private-network-own-vpn`) | every node not in a container | nothing: it uses the VPN this computer is already on (WireGuard, OpenVPN, …); `provides: "private-network"`, `networkKind: "routed"`, contract version 2 |
-| Computer Engine (`computer-engine`) | every node not in a container, Apple silicon Macs | about 1 GB, each pinned by SHA-256: Lima 2.3.1, the Ubuntu 26.04 cloud image, Docker Engine and CLI 29.10.2; about 4 GB of disk after Install, growing with computers' images to 100 GB at most, freed by Remove; `provides: "computer-engine"`, contract version 4 |
+| Computer Engine (`computer-engine`) | nodes outside containers on Apple silicon Macs or Linux x86_64 | about 1 GB on Mac or 0.90 GiB on Linux, each file pinned by SHA-256: Lima 2.3.1, the Ubuntu 26.04 cloud image, Docker Engine and CLI 29.10.2; about 4 GB of disk after Install, growing with computers' images to 100 GB at most, freed by Remove; `provides: "computer-engine"`, contract version 4 |
 
 ### Your VPN (`private-network-own-vpn`): a routed network provider
 
@@ -56,17 +56,28 @@ environment, read at each install: a folder (an `http(s)` URL or a local path) h
 against it. Like the catalog overrides, this is no way around AutoByteus's signing: whoever sets the node's environment
 already controls that computer.
 
-### Computer Engine (`computer-engine`): the virtual machine agents' computers run in
+### Computer Engine (`computer-engine`): the virtual machine for your computers and your agents' computers
 
 Contract version 4 (autobyteus-808): the role `computer-engine`, whose `start` gets the folders the node lists, each
 with its `mountPoint` (version 3, autobyteus-770, sent the broad roots without one and is no longer accepted for this
 role). AutoByteus core starts the engine with the first computer (`start { hostFolders }`, answered with the engine's `dockerCommand`, `dockerHost` and `dockerConfig`) and stops
-it after the last (`stop {}`); an older AutoByteus shows "Needs a newer AutoByteus". The part runs Lima (vz) with
+it after the last (`stop {}`); an older AutoByteus shows "Needs a newer AutoByteus". The part runs Lima with
 rootful Docker Engine inside: the machine in `ctx.shortDir` (`LIMA_HOME`, the instance `c`: its sockets must stay under
-macOS's 104 bytes; a folder still too long is refused at Install before any download), everything else in `ctx.dir`
+104 bytes on macOS and 108 on Linux after resolving symlinks; checked before downloads), everything else in `ctx.dir`
 (`HOME` too), so nothing lands in `~/.lima`; its Docker
 CLI uses its own config folder, never the user's `~/.docker`. `computer-engine/server/index.mjs` pins every file it
-downloads (`PINS`: URL and SHA-256 from each upstream's checksums).
+downloads (`BUILDS[platform].pins`: URL and SHA-256).
+
+- Apple silicon Macs use vz and virtiofs. Install needs no administrator password.
+- Linux x86_64 uses QEMU with KVM, SeaBIOS and 9p (`cache: mmap` per mount). It needs read/write access to
+  `/dev/kvm`, `qemu-system-x86_64` 6.2 or newer, `qemu-img` and `ssh`. Install checks before downloading and
+  explains how to add missing prerequisites, with at most one administrator command line for the user.
+  The extension never runs that command. The distribution owns these packages; Remove leaves them installed.
+  Linux checks again before a required boot, including an Update or a change of shares, and when reporting
+  stopped status. A running machine can keep its existing shares if KVM access is lost.
+
+Install downloads about 1 GB on Mac or 0.90 GiB on Linux and uses about 4 GB of disk. The first computer of each
+kind downloads its own image (about 1.2 GB, or 2.3 GB with AutoByteus). The machine's disk can grow to 100 GB.
 
 For Ubuntu 26.04, the Mac VM description sets Lima's `param.internal_netplanOptional` to the string
 `"true"`. This marks the network interface as optional during boot so startup does not wait for the
@@ -82,20 +93,23 @@ invalid JSON or an unrecognized format, Install, Update and Start refuse to proc
 same reason. The machine and its files stay intact. Restore a readable, valid record before retrying;
 do not delete it.
 
-First setup downloads and verifies all four pinned files, reusing verified cached copies. It creates
+First setup verifies four files on Mac or three on Linux, reusing verified cached copies. Linux uses one archive
+for both Docker programs: only `docker/docker` is extracted on the host. First setup creates
 and provisions the machine offline, stops it and writes the record. An update keeps the machine, disk
 and image. It downloads only the programs whose pins changed or were marked `"replacing"` by an
 interrupted update. With nothing to replace, it downloads nothing. Before replacing any program, the
 engine marks those programs `"replacing"`; it writes the full record last. Every stamp write is a
 temporary file renamed over `engine.json`, so a write cut short leaves the earlier stamp. Downloads of other pins are
-deleted. So an Update whose download fails leaves the old version working, and one that fails after the marker leaves
-every version "Not set up: update it again in Settings → Extensions." until an Update succeeds. `start` and `stop` run in call
+deleted. A failed download leaves the prior stamp intact. A replacement interrupted before the final stamp leaves
+every version "Not set up: update it again in Settings → Extensions." until a retry succeeds. For Docker Engine,
+Update boots the same machine without shares, stops Docker, replaces its binaries, starts Docker, waits for it
+to answer and stops the machine before committing the new hashes. `start` and `stop` run in call
 order, except that a stop never waits behind a `start`: it cancels it (its `limactl` process group killed, the wait for
 Docker ended) and stops the machine by force. The part's `stop(ctx)` (the node's stop, Off, Update, Remove) waits behind
 no action: it cancels a `start`, joins and forces a `stop`, and otherwise is graceful for 3 s, then forced; always
 within core's 5 s. An extension developer can set
 `AUTOBYTEUS_COMPUTER_ENGINE_DOWNLOADS` in the node's environment: a folder holding the pinned files under their
-`PINS[].file` names, each still checked against its pin. `scripts/lib/extension-package.mjs` allows `provides:
+platform's pinned file names, each still checked against its pin. `scripts/lib/extension-package.mjs` allows `provides:
 "computer-engine"` only with contract version 4 or higher. Its page lists what it brought and their licences.
 
 ## Tests
