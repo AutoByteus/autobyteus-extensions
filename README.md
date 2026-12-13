@@ -66,11 +66,19 @@ rootful Docker Engine inside: the machine in `ctx.shortDir` (`LIMA_HOME`, the in
 macOS's 104 bytes; a folder still too long is refused at Install before any download), everything else in `ctx.dir`
 (`HOME` too), so nothing lands in `~/.lima`; its Docker
 CLI uses its own config folder, never the user's `~/.docker`. `computer-engine/server/index.mjs` pins every file it
-downloads (`PINS`: URL and SHA-256 from each upstream's checksums). Install order: an earlier install that did not finish
-(no valid stamp `engine.json`) is cleared first; every pin is downloaded and checked before anything running is touched.
-Without a stamp the machine is created and provisioned offline, stopped, and the stamp written. With one, the machine,
-its disk and its image are kept (autobyteus-808): only the programs whose pins differ are replaced in place, and before
-the first replacement the stamp marks them `"replacing"`; the full stamp is written last. Every stamp write is a
+downloads (`PINS`: URL and SHA-256 from each upstream's checksums).
+
+The setup record (`engine.json`) identifies the installed programs and the machine's original image.
+Only a missing record or the unreleased 770 format (a `pins` object without an `image` field) lets Install
+clear the previous machine and set up a new one. If the record cannot be read, is invalid JSON or has
+an unrecognized format, Install, Update and Start refuse to proceed. Status reports the same reason.
+The machine and its files stay intact. Restore access to the record before retrying; do not delete it.
+
+First setup downloads and verifies all four pinned files, reusing verified cached copies. It creates
+and provisions the machine offline, stops it and writes the record. An update keeps the machine, disk
+and image. It downloads only the programs whose pins changed or were marked `"replacing"` by an
+interrupted update. With nothing to replace, it downloads nothing. Before replacing any program, the
+engine marks those programs `"replacing"`; it writes the full record last. Every stamp write is a
 temporary file renamed over `engine.json`, so a write cut short leaves the earlier stamp. Downloads of other pins are
 deleted. So an Update whose download fails leaves the old version working, and one that fails after the marker leaves
 every version "Not set up: update it again in Settings → Extensions." until an Update succeeds. `start` and `stop` run in call
