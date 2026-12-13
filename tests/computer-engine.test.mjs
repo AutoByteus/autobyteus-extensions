@@ -382,53 +382,82 @@ test('792 AC-A2: the genuine 770 record with four hashes is cleared and set up a
   assert.deepEqual(await stamp(ctx), stampOf(PINS_A))
 })
 
-test('792 REQ-A1: an unreadable setup record blocks install, status and start without touching the machine', async () => {
+test('792 REQ-A1: an unreadable setup record blocks install, status and start without touching the machine', async (t) => {
   const ctx = await installed()
   const file = path.join(ctx.dir, 'engine.json')
   const disk = path.join(ctx.shortDir, 'c', 'diffdisk')
   await fs.writeFile(disk, 'kept volumes')
   await fs.rm(fake(ctx, 'calls.log'))
   ctx.logs.length = 0
+  ctx.progressed.length = 0
 
-  const invalid = 'its content is not a setup record'
-  const cases = [
-    ['EISDIR', () => fs.mkdir(file)],
-    ['it is not valid JSON', () => fs.writeFile(file, '{"pins":')],
-    [invalid, () => fs.writeFile(file, 'null')],
-    [invalid, () => fs.writeFile(file, '{"pins":null}')],
-    [invalid, () => fs.writeFile(file, '{"pins":[]}')],
-    [invalid, () => fs.writeFile(file, '{"pins":{"lima":"a","cli":"b","engine":"c"},"image":{"file":1}}')],
-    [invalid, () => fs.writeFile(file, JSON.stringify({ ...stampOf(PINS_A), image: null }))],
-  ]
-  // SR-002: missing or malformed fields must not look like the disposable 770 record.
-  const four = originalPins()
-  for (const record of [
-    { pins: {} },
-    { pins: stampOf(PINS_A).pins },
-    { pins: markedOf(PINS_A, ['engine']).pins },
-    { pins: { ...four, engine: 'replacing' } },
-    { pins: { ...four, image: 'A'.repeat(64) } },
-    { pins: { ...four, cli: 'a'.repeat(63) } },
-    { pins: { ...four, lima: [four.lima] } },
-    { pins: { ...four, other: four.engine } },
-    { pins: { ...stampOf(PINS_A).pins, other: four.image } },
-    { pins: four, extra: true },
-  ]) cases.push([invalid, () => fs.writeFile(file, JSON.stringify(record)), record])
-  // Root can still read a mode-000 file.
-  if (process.getuid() !== 0) cases.push(['EACCES', () => fs.writeFile(file, JSON.stringify(stampOf(PINS_A)), { mode: 0o000 })])
-  for (const [reason, make, record] of cases) {
-    await fs.rm(file, { recursive: true, force: true })
-    await make()
+  const refuses = async (reason) => {
     const message = `Its setup record cannot be read: ${reason}. Nothing was deleted.`
-    await assert.rejects(engine(PINS_NEW).install(ctx), { message }, JSON.stringify(record))
+    await assert.rejects(engine(PINS_NEW).install(ctx), { message })
     assert.deepEqual(await engine().status(ctx), { ready: false, message })
     await assert.rejects(engine().actions.start(ctx, { json: { hostFolders: FOLDERS } }), { message })
-    if (record) assert.deepEqual(await stamp(ctx), record)
-    assert.deepEqual(await calls(ctx), [], reason)
-    assert.deepEqual(ctx.logs, [], reason)
+    assert.deepEqual(await calls(ctx), [])
+    assert.deepEqual(ctx.logs, [])
+    assert.deepEqual(ctx.progressed, [])
     assert.equal(await fs.readFile(disk, 'utf8'), 'kept volumes')
     assert.equal(await sha256(path.join(ctx.dir, 'downloads', PINS_A.image.file)), PINS_A.image.sha256)
     for (const name of ['lima', 'docker', 'engine.json']) assert.ok(await exists(path.join(ctx.dir, name)), name)
+  }
+  const original = await fs.readFile(file)
+  await t.test('EIO on the record only', async (sub) => {
+    const read = fs.readFile
+    sub.mock.method(fs, 'readFile', async (target, ...args) => {
+      if (target === file) throw Object.assign(new Error('read failed'), { code: 'EIO' })
+      return read(target, ...args)
+    })
+    await refuses('EIO')
+    assert.deepEqual(await read(file), original)
+  })
+  // Root can still read a mode-000 file.
+  if (process.getuid() !== 0) await t.test('EACCES', async () => {
+    await fs.chmod(file, 0o000)
+    try { await refuses('EACCES') } finally { await fs.chmod(file, 0o600) }
+    assert.deepEqual(await fs.readFile(file), original)
+  })
+  await t.test('EISDIR', async () => {
+    await fs.rm(file)
+    await fs.mkdir(file)
+    try { await refuses('EISDIR') } finally { await fs.rmdir(file) }
+  })
+  await t.test('invalid JSON', async () => {
+    await fs.writeFile(file, '{"pins":')
+    await refuses('it is not valid JSON')
+    assert.equal(await fs.readFile(file, 'utf8'), '{"pins":')
+  })
+
+  // SR-002: missing or malformed fields must not look like the disposable 770 record.
+  const four = originalPins()
+  const current = stampOf(PINS_A)
+  for (const [label, record] of [
+    ['null', null],
+    ['null pins', { pins: null }],
+    ['array pins', { pins: [] }],
+    ['bad image fields', { ...current, image: { file: 1 } }],
+    ['null top-level image', { ...current, image: null }],
+    ['missing programs with image', { ...current, pins: { cli: four.cli } }],
+    ['empty pins', { pins: {} }],
+    ['three pins without image', { pins: current.pins }],
+    ['three pins with replacing but no image', { pins: markedOf(PINS_A, ['engine']).pins }],
+    ['wrong fourth key', { pins: { ...current.pins, other: four.image } }],
+    ['null image pin', { pins: { ...four, image: null } }],
+    ['extra pin', { pins: { ...four, other: four.engine } }],
+    ['replacing instead of hash', { pins: { ...four, engine: 'replacing' } }],
+    ['uppercase hash', { pins: { ...four, image: 'A'.repeat(64) } }],
+    ['short hash', { pins: { ...four, cli: 'a'.repeat(63) } }],
+    ['array instead of hash', { pins: { ...four, lima: [four.lima] } }],
+    ['extra top-level key', { pins: four, extra: true }],
+  ]) {
+    await t.test(label, async () => {
+      const bytes = Buffer.from(JSON.stringify(record, null, 2) + '\n')
+      await fs.writeFile(file, bytes)
+      await refuses('its content is not a setup record')
+      assert.deepEqual(await fs.readFile(file), bytes)
+    })
   }
 })
 
