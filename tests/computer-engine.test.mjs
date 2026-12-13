@@ -146,7 +146,7 @@ test('the description: contract version 4, provides computer-engine, every node,
   assert.equal(description.offeredOn, 'every-node')
   assert.deepEqual(description.platforms, ['darwin-arm64', 'linux-x64'])
   assert.deepEqual(Object.keys(BUILDS), description.platforms)
-  assert.match(description.description, /0\.90 GiB on Linux.*On Mac no administrator password.*On Linux you need QEMU and KVM/)
+  assert.match(description.description, /0\.90 GiB on Linux.*No administrator password is needed on Mac\..*On Linux you need QEMU and KVM/)
   assert.match(description.translations['zh-CN'].description, /Linux 上下载约 0\.90 GiB.*Mac 上无需管理员密码.*Linux 上需要 QEMU 和 KVM/)
   assert.match(description.description, /^Runs computers for you and your agents .* without Docker Desktop\. Downloads about 1 GB/)
   assert.match(description.description, /about 1\.2 GB, or 2\.3 GB with AutoByteus/)
@@ -154,6 +154,9 @@ test('the description: contract version 4, provides computer-engine, every node,
   // REQ-004: the card states the disk it may use before Install (CRR-001 F-2)
   assert.match(description.description, /uses about 4 GB of disk; .* to 100 GB at most, and Remove frees it all\./)
   assert.match(description.translations['zh-CN'].description, /占用约 4 GB 磁盘.*最多 100 GB，移除后全部释放/)
+  // Remove frees the engine's disk, not the distribution's QEMU packages.
+  assert.match(description.description, /Remove leaves QEMU packages installed\..*uninstall them separately.*distribution’s package manager/)
+  assert.match(description.translations['zh-CN'].description, /移除计算机引擎不会卸载 QEMU 软件包。.*发行版的软件包管理器单独卸载/)
   assert.equal(description.translations['zh-CN'].name, '计算机引擎')
   // The role needs contract version 4 (autobyteus-808 SR-027): the released apps at 3 send the broad roots without
   // `mountPoint`, so the packer refuses the engine at 3 or lower; no unknown role.
