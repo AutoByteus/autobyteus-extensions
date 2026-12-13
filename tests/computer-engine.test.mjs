@@ -368,9 +368,12 @@ test('SR-025: the stamp is replaced by a rename, never written in place; a write
   assert.deepEqual(await stamp(ctx), stampOf({ ...PINS_A, cli: PINS_NEW.cli }))
 })
 
-test('a stamp of the unreleased 770 shape (no image) reads as not set up: Install sets the machine up again', async () => {
+// The unreleased writer stored all four hashes inside pins, including the image.
+const originalPins = () => ({ ...stampOf(PINS_A).pins, image: PINS_A.image.sha256 })
+
+test('792 AC-A2: the genuine 770 record with four hashes is cleared and set up again', async () => {
   const ctx = await installed(PINS_A)
-  await fs.writeFile(path.join(ctx.dir, 'engine.json'), JSON.stringify({ pins: Object.fromEntries(Object.entries(PINS_A).map(([name, pin]) => [name, pin.sha256])) }))
+  await fs.writeFile(path.join(ctx.dir, 'engine.json'), JSON.stringify({ pins: originalPins() }))
   assert.deepEqual(await engine().status(ctx), { ready: false, message: TEXT.notSetUp })
   await assert.rejects(engine().actions.start(ctx, { json: { hostFolders: FOLDERS } }), { message: TEXT.notSetUp })
   await fs.rm(fake(ctx, 'calls.log'))
@@ -397,15 +400,30 @@ test('792 REQ-A1: an unreadable setup record blocks install, status and start wi
     [invalid, () => fs.writeFile(file, '{"pins":{"lima":"a","cli":"b","engine":"c"},"image":{"file":1}}')],
     [invalid, () => fs.writeFile(file, JSON.stringify({ ...stampOf(PINS_A), image: null }))],
   ]
+  // SR-002: missing or malformed fields must not look like the disposable 770 record.
+  const four = originalPins()
+  for (const record of [
+    { pins: {} },
+    { pins: stampOf(PINS_A).pins },
+    { pins: markedOf(PINS_A, ['engine']).pins },
+    { pins: { ...four, engine: 'replacing' } },
+    { pins: { ...four, image: 'A'.repeat(64) } },
+    { pins: { ...four, cli: 'a'.repeat(63) } },
+    { pins: { ...four, lima: [four.lima] } },
+    { pins: { ...four, other: four.engine } },
+    { pins: { ...stampOf(PINS_A).pins, other: four.image } },
+    { pins: four, extra: true },
+  ]) cases.push([invalid, () => fs.writeFile(file, JSON.stringify(record)), record])
   // Root can still read a mode-000 file.
   if (process.getuid() !== 0) cases.push(['EACCES', () => fs.writeFile(file, JSON.stringify(stampOf(PINS_A)), { mode: 0o000 })])
-  for (const [reason, make] of cases) {
+  for (const [reason, make, record] of cases) {
     await fs.rm(file, { recursive: true, force: true })
     await make()
     const message = `Its setup record cannot be read: ${reason}. Nothing was deleted.`
-    await assert.rejects(engine(PINS_NEW).install(ctx), { message })
+    await assert.rejects(engine(PINS_NEW).install(ctx), { message }, JSON.stringify(record))
     assert.deepEqual(await engine().status(ctx), { ready: false, message })
     await assert.rejects(engine().actions.start(ctx, { json: { hostFolders: FOLDERS } }), { message })
+    if (record) assert.deepEqual(await stamp(ctx), record)
     assert.deepEqual(await calls(ctx), [], reason)
     assert.deepEqual(ctx.logs, [], reason)
     assert.equal(await fs.readFile(disk, 'utf8'), 'kept volumes')

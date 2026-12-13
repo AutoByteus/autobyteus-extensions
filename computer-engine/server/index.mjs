@@ -220,7 +220,7 @@ export function createComputerEngine({ pins = PINS, env = process.env } = {}) {
   }
 
   class StampUnreadable extends Error {}
-  // Only a missing stamp or the unreleased 770 record (pins without image) permits clearing the machine.
+  const hasExactKeys = (obj, ...keys) => obj != null && Object.keys(obj).length === keys.length && keys.every((key) => Object.hasOwn(obj, key))
   const readStamp = async (file) => {
     let stamp
     try {
@@ -230,8 +230,10 @@ export function createComputerEngine({ pins = PINS, env = process.env } = {}) {
       throw new StampUnreadable(TEXT.stampUnreadable(error.code ?? 'it is not valid JSON'))
     }
     const { pins: recorded, image } = stamp ?? {}
-    if (recorded && typeof recorded === 'object' && !Array.isArray(recorded) && !Object.hasOwn(stamp, 'image')) return null
-    const valid = PROGRAMS.every((name) => typeof recorded?.[name] === 'string') && Object.keys(recorded).length === PROGRAMS.length
+    // Only 770's exact four hashes, including the image inside pins, permit rebuilding a recorded machine.
+    if (hasExactKeys(stamp, 'pins') && hasExactKeys(recorded, 'lima', 'image', 'engine', 'cli')
+      && Object.values(recorded).every((hash) => typeof hash === 'string' && /^[0-9a-f]{64}$/.test(hash))) return null
+    const valid = hasExactKeys(recorded, ...PROGRAMS) && Object.values(recorded).every((pin) => typeof pin === 'string')
       && typeof image?.file === 'string' && typeof image.sha256 === 'string'
     if (!valid) throw new StampUnreadable(TEXT.stampUnreadable('its content is not a setup record'))
     return { pins: recorded, image: { file: image.file, sha256: image.sha256 } }
@@ -243,11 +245,8 @@ export function createComputerEngine({ pins = PINS, env = process.env } = {}) {
     await fs.rename(`${file}.tmp`, file)
   }
   const changedPrograms = (stamp) => PROGRAMS.filter((name) => stamp.pins[name] !== ownPins[name])
-  /** The stamp when this version's programs are set up, else null. */
-  const setUpStamp = async (ctx) => {
-    const stamp = await readStamp(layout(ctx).stamp)
-    return stamp && changedPrograms(stamp).length === 0 ? stamp : null
-  }
+  const setUpStamp = (ctx) => readStamp(layout(ctx).stamp)
+    .then((stamp) => stamp && changedPrograms(stamp).length === 0 ? stamp : null)
 
   /** The machine's status from `limactl list --json` (one JSON object a line): Running, Stopped, Broken, or Absent. */
   const vmState = async (ctx, timeoutMs = LIMITS.list) => {
