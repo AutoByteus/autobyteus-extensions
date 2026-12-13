@@ -21,7 +21,7 @@ echo "limactl $*" >> "$fake/calls.log"
 inst="$LIMA_HOME/c"
 fail() { if [[ -f "$fake/fail-$1" ]]; then cat "$fake/fail-$1" >&2; exit 1; fi; }
 case "$1" in
-  list) if [[ -f "$inst/status" ]]; then printf '{"name":"c","status":"%s"}\\n' "$(cat "$inst/status")"; fi; exit 0;;
+  list) fail list; if [[ -f "$inst/status" ]]; then printf '{"name":"c","status":"%s"}\\n' "$(cat "$inst/status")"; fi; exit 0;;
   start)
     if [[ "$2" != "--name" ]]; then cp "$fake/../data/engine.json" "$fake/stamp-at-boot.json" 2>/dev/null || true; fi
     fail start
@@ -377,10 +377,65 @@ test('a stamp of the unreleased 770 shape (no image) reads as not set up: Instal
   await engine().install(ctx)
   assert.deepEqual((await limaCalls(ctx)).slice(0, 3), ['limactl stop --force c', 'limactl delete --force c', `limactl start --name c --tty=false ${path.join(ctx.dir, 'vm.yaml')}`])
   assert.deepEqual(await stamp(ctx), stampOf(PINS_A))
-  for (const broken of ['not json', '{"pins":{"lima":"a","cli":"b","engine":"c"},"image":{"file":1}}', 'null']) {
-    await fs.writeFile(path.join(ctx.dir, 'engine.json'), broken)
-    assert.deepEqual(await engine().status(ctx), { ready: false, message: TEXT.notSetUp })
+})
+
+test('792 REQ-A1: an unreadable setup record blocks install, status and start without touching the machine', async () => {
+  const ctx = await installed()
+  const file = path.join(ctx.dir, 'engine.json')
+  const disk = path.join(ctx.shortDir, 'c', 'diffdisk')
+  await fs.writeFile(disk, 'kept volumes')
+  await fs.rm(fake(ctx, 'calls.log'))
+  ctx.logs.length = 0
+
+  const invalid = 'its content is not a setup record'
+  const cases = [
+    ['EISDIR', () => fs.mkdir(file)],
+    ['it is not valid JSON', () => fs.writeFile(file, '{"pins":')],
+    [invalid, () => fs.writeFile(file, 'null')],
+    [invalid, () => fs.writeFile(file, '{"pins":null}')],
+    [invalid, () => fs.writeFile(file, '{"pins":[]}')],
+    [invalid, () => fs.writeFile(file, '{"pins":{"lima":"a","cli":"b","engine":"c"},"image":{"file":1}}')],
+    [invalid, () => fs.writeFile(file, JSON.stringify({ ...stampOf(PINS_A), image: null }))],
+  ]
+  // Root can still read a mode-000 file.
+  if (process.getuid() !== 0) cases.push(['EACCES', () => fs.writeFile(file, JSON.stringify(stampOf(PINS_A)), { mode: 0o000 })])
+  for (const [reason, make] of cases) {
+    await fs.rm(file, { recursive: true, force: true })
+    await make()
+    const message = `Its setup record cannot be read: ${reason}. Nothing was deleted.`
+    await assert.rejects(engine(PINS_NEW).install(ctx), { message })
+    assert.deepEqual(await engine().status(ctx), { ready: false, message })
+    await assert.rejects(engine().actions.start(ctx, { json: { hostFolders: FOLDERS } }), { message })
+    assert.deepEqual(await calls(ctx), [], reason)
+    assert.deepEqual(ctx.logs, [], reason)
+    assert.equal(await fs.readFile(disk, 'utf8'), 'kept volumes')
+    assert.equal(await sha256(path.join(ctx.dir, 'downloads', PINS_A.image.file)), PINS_A.image.sha256)
+    for (const name of ['lima', 'docker', 'engine.json']) assert.ok(await exists(path.join(ctx.dir, name)), name)
   }
+})
+
+test('792 REQ-A1: status still propagates a machine query failure after reading a valid record', async () => {
+  const ctx = await installed()
+  await steer(ctx, 'fail-list', 'cannot query the machine')
+  await assert.rejects(engine().status(ctx), { message: 'limactl list failed: cannot query the machine' })
+})
+
+test('792 REQ-A2: an Update downloads only changed programs, even when unchanged archives are missing', async () => {
+  const ctx = await installed()
+  const downloads = path.join(ctx.dir, 'downloads')
+  for (const pin of [PINS_A.lima, PINS_A.cli]) await fs.rm(path.join(downloads, pin.file))
+  ctx.progressed.length = 0
+  ctx.logs.length = 0
+  await engine().install(ctx)
+  assert.deepEqual(ctx.progressed, [])
+  assert.deepEqual((await fs.readdir(downloads)).sort(), ['engine.tgz', 'image-1.img'])
+  assert.ok(ctx.logs.includes('install: the virtual machine is kept: its programs did not change'))
+
+  const newEngine = { ...PINS_A, engine: PINS_NEW.engine }
+  await engine(newEngine).install(ctx)
+  assert.ok(ctx.progressed.some((value) => value.message === 'Downloading Docker Engine 2 (1 of 1)' && value.percent === 100))
+  assert.deepEqual(await stamp(ctx), stampOf(newEngine))
+  assert.deepEqual((await fs.readdir(downloads)).sort(), ['engine-2.tgz', 'image-1.img'])
 })
 
 test('start shares the host folders and answers the endpoint; a running machine answers at once; stop stops it', async () => {

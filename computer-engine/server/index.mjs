@@ -15,7 +15,7 @@
 //   docker-config/  the CLI's own config, so the user's ~/.docker (contexts, credential helpers) never applies
 //   home/           HOME for limactl
 //   engine.json     the stamp (autobyteus-808 C-D) { pins: { lima, cli, engine }, image: { file, sha256 } }: the programs
-//                   set up and the image the machine was made from; written last, so its absence means not set up
+//                   set up and the original image; its absence (not an unreadable record) means not set up
 // ctx.shortDir (core's short folder for this role, `<app data>/vm/<6 hex>`; created here) is LIMA_HOME: the machine `c`
 // (its disk and sockets), whose socket paths must stay under macOS's 104 bytes (autobyteus-770 SR-007).
 import { spawn } from 'node:child_process'
@@ -71,6 +71,7 @@ export const TEXT = Object.freeze({
   running: 'Running',
   stopped: 'Stopped: starts when a computer starts',
   notSetUp: 'Not set up: update it again in Settings → Extensions.',
+  stampUnreadable: (reason) => `Its setup record cannot be read: ${reason}. Nothing was deleted.`,
   cancelled: 'The Computer Engine was stopped while it started.',
   noBuild: (platform) => `The Computer Engine has no build for ${platform}.`,
   noShortDir: 'This AutoByteus gives the Computer Engine no short folder (ctx.shortDir): update AutoByteus.',
@@ -203,14 +204,10 @@ portForwards:
 /** The `mounts:` block of a lima.yaml as `vmYaml` writes it: the folders a machine shares. */
 const mountsOf = (yaml) => /^mounts:(.*?)^[a-zA-Z]\w*:/ms.exec(yaml)?.[1] ?? null
 
-/**
- * The server part for `pins` (tests give their own files and a scripted `limactl` and `docker`; the default export uses
- * the released pins). `env` is the environment its developer setting is read from.
- */
+/** Tests supply local pins and a download directory with scripted limactl and docker. */
 export function createComputerEngine({ pins = PINS, env = process.env } = {}) {
   // ── 1. Pins and layout (continued): the programs, the stamp, the machine's own commands, program placement ──
-  // The programs: set up by install, replaced in place when their pins change. The image only makes a new machine
-  // (DEC-022): a machine keeps the one it was made from.
+  // Updates replace only changed programs. A machine keeps its original image (DEC-022).
   const PROGRAMS = ['lima', 'cli', 'engine']
   const ownPins = Object.fromEntries(PROGRAMS.map((name) => [name, pins[name].sha256]))
   /** A program an update has begun to replace (C-D, SR-025): equal to no pin, so no version reads as set up. */
@@ -222,21 +219,24 @@ export function createComputerEngine({ pins = PINS, env = process.env } = {}) {
     return run(l.limactl, args, { env: { PATH: TOOL_PATH, HOME: l.home, LIMA_HOME: l.limaHome }, timeoutMs, signal })
   }
 
-  /**
-   * The stamp (C-D), or null when there is none or it is of another shape (an unreleased 770 stamp without `image`
-   * reads as not set up: Install sets the machine up again).
-   */
-  const readStamp = async (ctx) => {
+  class StampUnreadable extends Error {}
+  // Only a missing stamp or the unreleased 770 record (pins without image) permits clearing the machine.
+  const readStamp = async (file) => {
+    let stamp
     try {
-      const stamp = JSON.parse(await fs.readFile(layout(ctx).stamp, 'utf8'))
-      const valid = PROGRAMS.every((name) => typeof stamp?.pins?.[name] === 'string') && Object.keys(stamp.pins).length === PROGRAMS.length
-        && typeof stamp.image?.file === 'string' && typeof stamp.image?.sha256 === 'string'
-      return valid ? { pins: stamp.pins, image: { file: stamp.image.file, sha256: stamp.image.sha256 } } : null
-    } catch {
-      return null
+      stamp = JSON.parse(await fs.readFile(file, 'utf8'))
+    } catch (error) {
+      if (error.code === 'ENOENT') return null
+      throw new StampUnreadable(TEXT.stampUnreadable(error.code ?? 'it is not valid JSON'))
     }
+    const { pins: recorded, image } = stamp ?? {}
+    if (recorded && typeof recorded === 'object' && !Array.isArray(recorded) && !Object.hasOwn(stamp, 'image')) return null
+    const valid = PROGRAMS.every((name) => typeof recorded?.[name] === 'string') && Object.keys(recorded).length === PROGRAMS.length
+      && typeof image?.file === 'string' && typeof image.sha256 === 'string'
+    if (!valid) throw new StampUnreadable(TEXT.stampUnreadable('its content is not a setup record'))
+    return { pins: recorded, image: { file: image.file, sha256: image.sha256 } }
   }
-  /** Atomic (SR-025): a write cut short leaves the earlier stamp, never a torn one that `install` would take for none. */
+  /** Atomic (SR-025): a write cut short leaves the earlier stamp. */
   const writeStamp = async (ctx, stampPins, image) => {
     const file = layout(ctx).stamp
     await fs.writeFile(`${file}.tmp`, `${JSON.stringify({ pins: stampPins, image }, null, 2)}\n`)
@@ -245,7 +245,7 @@ export function createComputerEngine({ pins = PINS, env = process.env } = {}) {
   const changedPrograms = (stamp) => PROGRAMS.filter((name) => stamp.pins[name] !== ownPins[name])
   /** The stamp when this version's programs are set up, else null. */
   const setUpStamp = async (ctx) => {
-    const stamp = await readStamp(ctx)
+    const stamp = await readStamp(layout(ctx).stamp)
     return stamp && changedPrograms(stamp).length === 0 ? stamp : null
   }
 
@@ -464,14 +464,9 @@ export function createComputerEngine({ pins = PINS, env = process.env } = {}) {
   /** A newer Docker Engine in the kept machine (DS-015): its programs replaced while it is stopped; its data stays. */
   const updateEngineScript = () => ['set -eu', 'systemctl stop docker.service', ...UNPACK_ENGINE, 'systemctl start docker.service'].join('\n')
 
-  /**
-   * An update (DS-015, autobyteus-808): only the changed programs are replaced; the machine, its disk, the
-   * computers' volumes and its image are kept. A newer Docker Engine goes into the machine, started without shared
-   * folders, and the machine is stopped again. Before the first replacement the stamp marks the changed programs
-   * `"replacing"` (SR-025): no version then reads as set up until the full stamp, last; the next install does it again.
-   */
-  const updateInPlace = async (ctx, stamp) => {
-    const changed = changedPrograms(stamp)
+  // Keep the disk and volumes. Boot without shared folders only to update Docker Engine (DS-015).
+  // Mark the changed programs before replacing any: a retry repeats them until the final stamp (SR-025).
+  const updateInPlace = async (ctx, stamp, changed) => {
     ctx.log(`install: updating ${changed.map((name) => pins[name].label).join(', ')}; the virtual machine is kept`)
     await writeStamp(ctx, { ...stamp.pins, ...Object.fromEntries(changed.map((name) => [name, REPLACING])) }, stamp.image)
     for (const name of changed.filter((name) => name !== 'engine')) {
@@ -500,19 +495,18 @@ export function createComputerEngine({ pins = PINS, env = process.env } = {}) {
     if (ctx.platform !== PLATFORM) throw new Error(TEXT.noBuild(ctx.platform))
     await checkSocketPaths(ctx)
     const l = layout(ctx)
-    const stamp = await readStamp(ctx)
+    const stamp = await readStamp(l.stamp)
     if (!stamp) await clearUnfinished(ctx)
     await fs.mkdir(l.downloads, { recursive: true })
-    // A kept machine needs only its programs; the image is downloaded for a new machine only.
-    const list = stamp ? PROGRAMS.map((name) => pins[name]) : Object.values(pins)
+    const needed = stamp ? changedPrograms(stamp) : Object.keys(pins)
     try {
-      for (const [index, pin] of list.entries()) await download(ctx, pin, index, list.length)
+      for (const [index, name] of needed.entries()) await download(ctx, pins[name], index, needed.length)
     } finally {
       await removePartials(l)
     }
     if (!stamp) await setUp(ctx)
-    else if (changedPrograms(stamp).length === 0) ctx.log('install: the virtual machine is kept: its programs did not change')
-    else await updateInPlace(ctx, stamp)
+    else if (needed.length === 0) ctx.log('install: the virtual machine is kept: its programs did not change')
+    else await updateInPlace(ctx, stamp, needed)
     const keep = new Set([...PROGRAMS.map((name) => pins[name].file), (stamp?.image ?? pins.image).file])
     for (const name of await fs.readdir(l.downloads)) {
       if (!keep.has(name)) await fs.rm(path.join(l.downloads, name), { recursive: true, force: true })
@@ -619,10 +613,14 @@ export function createComputerEngine({ pins = PINS, env = process.env } = {}) {
 
   // ── 5. Status ──
   const status = async (ctx) => {
-    if (!(await setUpStamp(ctx))) return { ready: false, message: TEXT.notSetUp }
-    const state = await vmState(ctx)
-    if (state === 'Absent') return { ready: false, message: TEXT.notSetUp }
-    return { ready: true, message: state === 'Running' ? TEXT.running : TEXT.stopped }
+    try {
+      const state = (await setUpStamp(ctx)) ? await vmState(ctx) : 'Absent'
+      if (state === 'Absent') return { ready: false, message: TEXT.notSetUp }
+      return { ready: true, message: state === 'Running' ? TEXT.running : TEXT.stopped }
+    } catch (error) {
+      if (!(error instanceof StampUnreadable)) throw error
+      return { ready: false, message: error.message }
+    }
   }
 
   return { install, status, stop: stopForLifecycle, actions: { start, stop } }
