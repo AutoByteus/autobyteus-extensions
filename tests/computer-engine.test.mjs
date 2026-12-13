@@ -182,6 +182,25 @@ test('install: every pin downloaded and checked, the machine created and Docker 
   assert.deepEqual(await engine().status(ctx), { ready: true, message: TEXT.stopped })
 })
 
+// TEST_LIMACTL=/absolute/path/to/limactl node --test --test-name-pattern=AC-A5 tests/computer-engine.test.mjs
+// Boot stays scripted. With the pinned Lima binary, also validate both descriptions as written to disk.
+test('792 AC-A5: Ubuntu networking is optional for first setup and in-place update boots', async (t) => {
+  const ctx = await installed()
+  const check = async (file) => {
+    const yaml = await fs.readFile(file, 'utf8')
+    assert.match(yaml, /^param:\n  internal_netplanOptional: "true"\nhostResolver:$/m)
+    if (process.env.TEST_LIMACTL) {
+      execFileSync(process.env.TEST_LIMACTL, ['validate', file], {
+        env: { PATH: process.env.PATH, HOME: root, LIMA_HOME: path.join(root, 'validate'), TMPDIR: root },
+      })
+      t.diagnostic(`limactl validate ${path.basename(file)} passed`)
+    }
+  }
+  await check(path.join(ctx.dir, 'vm.yaml'))
+  await engine({ ...PINS_A, engine: PINS_NEW.engine }).install(ctx)
+  await check(path.join(ctx.shortDir, 'c', 'lima.yaml'))
+})
+
 test('a download that does not match its pin: refused, nothing created, no partial file', async () => {
   const ctx = await newCase()
   const bad = { ...PINS_A, image: { ...PINS_A.image, sha256: '0'.repeat(64) } }

@@ -187,11 +187,11 @@ images:
   digest: "sha256:${image.sha256}"
 mountType: virtiofs
 mounts:${hostFolders.length ? `\n${mounts}` : ' []'}
-containerd:
-  system: false
-  user: false
+containerd: { system: false, user: false }
 ssh:
   loadDotSSHPubKeys: false
+param:
+  internal_netplanOptional: "true"
 hostResolver:
   hosts:
     host.docker.internal: host.lima.internal
