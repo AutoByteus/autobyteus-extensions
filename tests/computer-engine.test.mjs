@@ -6,12 +6,13 @@
 // Docker not answer), `hang-start` (seconds), `hang-stop`; a boot of the kept machine copies the stamp it finds to
 // `stamp-at-boot.json`. No virtual machine, download or Docker is used.
 import assert from 'node:assert/strict'
-import { execFileSync, spawnSync } from 'node:child_process'
+import childProcess, { execFileSync, spawnSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
 import fs from 'node:fs/promises'
+import { syncBuiltinESMExports } from 'node:module'
 import os from 'node:os'
 import path from 'node:path'
-import { after, before, test } from 'node:test'
+import { after, before, mock, test } from 'node:test'
 import { checkDescription } from '../scripts/lib/extension-package.mjs'
 import realPart, { createComputerEngine, BUILDS, TEXT, DOWNLOADS_ENV, LIMITS } from '../computer-engine/server/index.mjs'
 
@@ -58,8 +59,44 @@ const DOCKER = `#!/bin/bash
 fake="$(cd "$(dirname "$DOCKER_CONFIG")/.." && pwd)/fake"
 echo "docker $* host=$DOCKER_HOST" >> "$fake/calls.log"
 if [[ -f "$fake/fail-docker" ]]; then echo "Cannot connect to the Docker daemon" >&2; exit 1; fi
+if [[ -f "$fake/first-reply" ]]; then
+  cat "$fake/first-reply"
+  rm "$fake/first-reply"
+  if [[ -f "$fake/nonzero" ]]; then exit 1; fi
+  exit 0
+fi
+if [[ -f "$fake/version" ]]; then cat "$fake/version"; exit 0; fi
 echo 29.10.2
 `
+
+// Check the request before spawning: a wrong command must fail immediately, not poll for a minute.
+const cliCases = new Map()
+const registerCli = (ctx) => cliCases.set(path.join(ctx.dir, 'docker', 'docker'), ctx)
+let guardedSpawn
+before(() => {
+  const { spawn } = childProcess
+  guardedSpawn = mock.method(childProcess, 'spawn', (command, args, options) => {
+    if (command === '/usr/bin/tar' || (command.startsWith(root + '/') && command.endsWith('/lima/bin/limactl'))) {
+      return spawn(command, args, options)
+    }
+    const ctx = cliCases.get(command)
+    assert.ok(ctx, `not a private scripted CLI: ${command}`)
+    assert.deepEqual(args, ['version', '--format', '{{.Server.Version}}'])
+    assert.deepEqual(options, {
+      env: {
+        PATH: '/usr/bin:/bin:/usr/sbin:/sbin',
+        DOCKER_HOST: `unix://${path.join(ctx.shortDir, 'c', 'sock', 'docker.sock')}`,
+        DOCKER_CONFIG: path.join(ctx.dir, 'docker-config'),
+      },
+      stdio: ['ignore', 'pipe', 'pipe'], detached: true,
+    })
+    const child = spawn(command, args, options)
+    if (ctx.afterReply) child.once('exit', () => child.once('close', ctx.afterReply))
+    return child
+  })
+  syncBuiltinESMExports()
+})
+after(() => { guardedSpawn.mock.restore(); syncBuiltinESMExports() })
 
 let root, files, n = 0
 const sha256 = async (file) => createHash('sha256').update(await fs.readFile(file)).digest('hex')
@@ -109,11 +146,13 @@ const newCase = async (platform = 'darwin-arm64') => {
   const ctx = { dir: path.join(caseDir, 'data'), shortDir: path.join(caseDir, 'vm', 'a1b2c3'), platform, logs: [], progressed: [] }
   ctx.log = (line) => ctx.logs.push(line)
   ctx.progress = (value) => ctx.progressed.push(value)
+  registerCli(ctx)
   return ctx
 }
 const fake = (ctx, name) => path.join(path.dirname(ctx.dir), 'fake', name)
 const calls = async (ctx) => (await fs.readFile(fake(ctx, 'calls.log'), 'utf8').catch(() => '')).trim().split('\n').filter(Boolean)
 const limaCalls = async (ctx) => (await calls(ctx)).filter((line) => line.startsWith('limactl ') && line !== 'limactl list --json')
+const probeCount = async (ctx) => (await calls(ctx)).filter((line) => line.startsWith('docker ')).length
 const steer = (ctx, name, text = '') => fs.writeFile(fake(ctx, name), text)
 const unsteer = (ctx, name) => fs.rm(fake(ctx, name), { force: true })
 const exists = (file) => fs.access(file).then(() => true, () => false)
@@ -192,8 +231,44 @@ test('the package packs with the contract layout; every pin is an https URL with
   assert.deepEqual(Object.keys(realPart.actions).sort(), ['start', 'stop'])
 })
 
+for (const [label, first, nonzero] of [
+  ['nonzero exit with plausible output', '29.10.2', true],
+  ['blank', '  \n'],
+  ['placeholder', '<no value>'],
+  ['incomplete', '29.10'],
+  ['multiple lines', '29.10.1\n29.10.2'],
+]) {
+  test(`Docker readiness ignores ${label} and waits for the server version`, async () => {
+    const ctx = await newCase('linux-x64')
+    await steer(ctx, 'first-reply', first)
+    if (nonzero) await steer(ctx, 'nonzero')
+    await steer(ctx, 'version', '  29.10.1-rc.1+build.2\n')
+    await linuxEngine().install(ctx)
+    assert.equal(await probeCount(ctx), 2)
+    assert.deepEqual(ctx.logs.filter((line) => line.includes(' answers in the virtual machine')),
+      ['install: Docker 29.10.1-rc.1+build.2 answers in the virtual machine'])
+    assert.deepEqual(await stamp(ctx), stampOf(PINS_LINUX))
+  })
+}
+
+test('a lifecycle stop wins even after a successful Docker reply, before setup publishes readiness', async () => {
+  const part = engine()
+  const ctx = await newCase()
+  let exit, stopping
+  // The close listener runs after run() settles and before the awaiting readiness loop resumes.
+  ctx.afterReply = (code) => { exit = code; stopping = part.stop(ctx) }
+  await assert.rejects(part.install(ctx), { message: TEXT.cancelled })
+  await stopping
+  assert.equal(exit, 0)
+  assert.equal(await probeCount(ctx), 1)
+  assert.ok(!ctx.logs.some((line) => line.includes(' answers in the virtual machine')))
+  assert.equal(await stamp(ctx), null)
+  assert.equal((await limaCalls(ctx)).at(-1), 'limactl stop --force c')
+})
+
 test('install: every pin downloaded and checked, the machine created and Docker installed offline, stopped, then the stamp', async () => {
   const ctx = await installed()
+  assert.equal(await probeCount(ctx), 1)
   assert.deepEqual(await limaCalls(ctx), [
     `limactl start --name c --tty=false ${path.join(ctx.dir, 'vm.yaml')}`,
     `limactl copy ${path.join(ctx.dir, 'downloads', 'engine.tgz')} c:/tmp/docker-linux.tgz`,
@@ -309,7 +384,7 @@ test('DS-015: an Update with new programs replaces them in place; the machine an
   const script = await fs.readFile(fake(ctx, 'provision.sh'), 'utf8')
   assert.deepEqual(script.split('\n'), ['set -eu', 'systemctl stop docker.service',
     'tar -xzf /tmp/docker-linux.tgz -C /usr/local/bin --strip-components=1', 'rm /tmp/docker-linux.tgz', 'systemctl start docker.service'])
-  assert.ok((await calls(ctx)).some((line) => line.startsWith('docker info')))
+  assert.equal(await probeCount(ctx), 1)
   assert.equal(await fs.readFile(disk, 'utf8'), 'the computers\' volumes')
   const yaml = await fs.readFile(path.join(ctx.shortDir, 'c', 'lima.yaml'), 'utf8')
   assert.match(yaml, /mounts: \[\]/)
@@ -338,6 +413,7 @@ test('an Update with only a new Lima swaps it without starting the machine; a ne
   const newLima = { ...PINS_B, lima: PINS_NEW.lima }
   await engine(newLima).install(ctx)
   assert.deepEqual(await limaCalls(ctx), [])
+  assert.equal(await probeCount(ctx), 0)
   assert.equal(await versionOf(path.join(ctx.dir, 'lima', 'bin', 'limactl')), '2')
   assert.equal(await versionOf(path.join(ctx.dir, 'docker', 'docker')), '1')
   assert.deepEqual(await stamp(ctx), stampOf(newLima, PINS_A.image))
@@ -552,6 +628,7 @@ test('start shares the host folders and answers the endpoint; a running machine 
   const part = engine()
   await fs.rm(fake(ctx, 'calls.log'))
   const endpoint = await part.actions.start(ctx, { json: { hostFolders: FOLDERS }, bytes: null })
+  assert.equal(await probeCount(ctx), 1)
   assert.equal(endpoint.dockerHost, `unix://${path.join(ctx.shortDir, 'c', 'sock', 'docker.sock')}`)
   const yaml = await fs.readFile(path.join(ctx.shortDir, 'c', 'lima.yaml'), 'utf8')
   assert.ok(yaml.includes('- location: "/Users/ann/Documents/Tax 2025"\n  mountPoint: "/host/r/Users/ann/Documents/Tax 2025"\n  writable: false'))
@@ -560,7 +637,7 @@ test('start shares the host folders and answers the endpoint; a running machine 
   assert.deepEqual(await part.status(ctx), { ready: true, message: TEXT.running })
   await part.actions.start(ctx, { json: { hostFolders: FOLDERS } })
   assert.deepEqual(await limaCalls(ctx), ['limactl start c --tty=false'])
-  assert.equal((await calls(ctx)).filter((line) => line.startsWith('docker info')).length, 2)
+  assert.equal(await probeCount(ctx), 2)
   assert.ok((await calls(ctx)).every((line) => !line.startsWith('docker ') || line.endsWith(`host=${endpoint.dockerHost}`)))
 
   assert.deepEqual(await part.actions.stop(ctx, { json: {} }), {})
@@ -579,6 +656,7 @@ test('CRR-003 CR-6: a running machine with other folders stops, gets its new lim
   const restarts = async (hostFolders) => {
     await fs.rm(fake(ctx, 'calls.log'))
     await part.actions.start(ctx, { json: { hostFolders } })
+    assert.equal(await probeCount(ctx), 1)
     return limaCalls(ctx)
   }
   // A folder added: the machine starts again with three.
@@ -646,9 +724,10 @@ test('a stop during a start cancels it: limactl\'s process group killed, the mac
 test('a stop while the start waits for Docker in the machine ends the wait at once', async () => {
   const ctx = await installed()
   const part = engine()
+  await fs.rm(fake(ctx, 'calls.log'))
   await steer(ctx, 'fail-docker')
   const starting = part.actions.start(ctx, { json: { hostFolders: FOLDERS } })
-  await until(async () => (await calls(ctx)).some((line) => line.startsWith('docker info')), 'Docker asked')
+  await until(async () => (await probeCount(ctx)) > 0, 'Docker asked during start')
   const startedAt = Date.now()
   await part.actions.stop(ctx, { json: {} })
   await assert.rejects(starting, { message: TEXT.cancelled })
@@ -733,6 +812,7 @@ test('SR-007: the machine is in ctx.shortDir, so a long ctx.dir installs; nothin
   ctx.log = (line) => ctx.logs.push(line)
   ctx.progress = (value) => ctx.progressed.push(value)
   assert.ok(Buffer.byteLength(path.join(await fs.realpath(dir), 'vm', 'ce', 'ssh.sock.1234567890123456')) >= BUILDS[ctx.platform].socketLimit)
+  registerCli(ctx)
   await engine().install(ctx)
   assert.equal(await exists(path.join(ctx.shortDir, 'c', 'lima.yaml')), true)
   assert.equal(await exists(path.join(dir, 'vm')), false)
@@ -863,6 +943,7 @@ for (const [platform, limit] of [['darwin-arm64', 104], ['linux-x64', 108]]) {
     const fill = (bytes) => 'é' + 'x'.repeat(bytes - Buffer.byteLength(path.join(realCase, 'é', 'c', 'ssh.sock.1234567890123456')))
     const fits = { dir: path.join(caseDir, 'data'), shortDir: path.join(caseDir, fill(limit - 1)), platform, log() {}, progress() {} }
     await fs.mkdir(path.join(caseDir, 'fake'), { recursive: true })
+    registerCli(fits)
     await part.install(fits)
     const tooLong = path.join(caseDir, fill(limit))
     const progressed = []
@@ -940,6 +1021,7 @@ test('Linux setup: three checked files for four roles, only the CLI on the host;
   const part = linuxEngine()
   const ctx = await newCase('linux-x64')
   await part.install(ctx)
+  assert.equal(await probeCount(ctx), 1)
   assert.deepEqual(downloads(ctx), ['Downloading Lima (1 of 3)', 'Downloading Ubuntu (2 of 3)', 'Downloading Docker (3 of 3)'])
   assert.deepEqual((await fs.readdir(path.join(ctx.dir, 'downloads'))).sort(), ['image-1.img', 'lima.tar.gz', 'linux.tgz'])
   assert.deepEqual(await fs.readdir(path.join(ctx.dir, 'docker')), ['docker'])
@@ -951,6 +1033,7 @@ test('Linux setup: three checked files for four roles, only the CLI on the host;
   assert.deepEqual(await part.status(ctx), { ready: true, message: TEXT.stopped })
   const endpoint = await startWith(part, ctx)
   assert.equal(endpoint.dockerHost, `unix://${machineFile(ctx, 'sock/docker.sock')}`)
+  assert.equal(await probeCount(ctx), 2)
   assertLinuxBoot(ctx, await yamlOf(ctx), LINUX_FOLDERS)
 })
 
@@ -980,18 +1063,23 @@ test('Linux CR-6: KVM loss blocks a boot, not a running machine with identical t
   assert.deepEqual(await denied.status(ctx), { ready: false, message: startDenied })
   await assert.rejects(startWith(denied, ctx), { message: startDenied })
   assert.deepEqual(await limaCalls(ctx), [])
+  assert.equal(await probeCount(ctx), 0)
   const endpoint = await startWith(linuxEngine(), ctx)
+  assert.equal(await probeCount(ctx), 1)
   const runningYaml = await yamlOf(ctx)
   assertLinuxBoot(ctx, runningYaml, LINUX_FOLDERS)
   host.asked.length = 0
   assert.deepEqual(await denied.status(ctx), { ready: true, message: TEXT.running })
   assert.deepEqual(await startWith(denied, ctx), endpoint)
+  assert.equal(await probeCount(ctx), 2)
   assert.deepEqual(host.asked, [])
   const changed = LINUX_FOLDERS.map((f) => ({ ...f, writable: true, mountPoint: '/host/w' + f.path }))
   await assert.rejects(startWith(denied, ctx, changed), { message: startDenied })
+  assert.equal(await probeCount(ctx), 2)
   assert.equal(await yamlOf(ctx), runningYaml)
   assert.deepEqual(await limaCalls(ctx), ['limactl start c --tty=false', 'limactl stop c'])
   await startWith(linuxEngine(), ctx, changed)
+  assert.equal(await probeCount(ctx), 3)
   assertLinuxBoot(ctx, await yamlOf(ctx), changed)
   await startWith(linuxEngine(), ctx)
   assert.equal(await yamlOf(ctx), runningYaml)
@@ -1029,8 +1117,10 @@ test('Linux DS-015: no unchanged transfers, one shared transfer for two placemen
   assert.equal(await yamlOf(ctx), granted)
   assert.deepEqual(await limaCalls(ctx), [])
   assert.deepEqual(await fs.readdir(folder), [PINS_LINUX.image.file])
+  assert.equal(await probeCount(ctx), 0)
   const part = linuxEngine(scriptedHost(), { ...LINUX_NEW, lima: PINS_LINUX.lima })
   await part.install(ctx)
+  assert.equal(await probeCount(ctx), 1)
   assert.deepEqual(downloads(ctx), ['Downloading Docker 2 (1 of 1)'])
   assert.deepEqual((await fs.readdir(folder)).sort(), ['image-1.img', 'linux-2.tgz'])
   assert.deepEqual(await fs.readdir(path.join(ctx.dir, 'docker')), ['docker'])
@@ -1173,9 +1263,10 @@ for (const stage of ['boot', 'readiness']) {
     await steer(ctx, control, '39.25')
     const cancelled = assert.rejects(part.install(ctx), { message: TEXT.cancelled })
     if (stage === 'boot') await started(ctx)
-    else await until(async () => (await calls(ctx)).some((line) => line.startsWith('docker info')), 'Docker asked')
+    else await until(async () => (await probeCount(ctx)) > 0, 'Docker asked during maintenance')
     await part.stop(ctx)
     await cancelled
+    assert.ok(!ctx.logs.some((line) => line.includes(' answers in the virtual machine')))
     assert.deepEqual(await stamp(ctx), markedOf(PINS_LINUX, ['lima', 'cli', 'engine']))
     assert.equal((await limaCalls(ctx)).at(-1), 'limactl stop --force c')
     assert.deepEqual(await part.status(ctx), { ready: false, message: TEXT.notSetUp })

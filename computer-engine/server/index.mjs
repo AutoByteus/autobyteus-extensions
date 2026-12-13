@@ -430,12 +430,19 @@ export function createComputerEngine({ builds = BUILDS, host = realHost, env = p
   const waitForDocker = async (ctx, deadlineMs, signal) => {
     const endpoint = endpointOf(ctx)
     const dockerEnv = { PATH: TOOL_PATH, DOCKER_HOST: endpoint.dockerHost, DOCKER_CONFIG: endpoint.dockerConfig }
+    // The built-in version command asks the daemon without info's discovery of host CLI plugins.
+    const args = ['version', '--format', '{{.Server.Version}}']
+    const serverVersion = /^\d+\.\d+\.\d+(?:-[0-9a-z-]+(?:\.[0-9a-z-]+)*)?(?:\+[0-9a-z-]+(?:\.[0-9a-z-]+)*)?$/i
     const until = Date.now() + deadlineMs
     for (;;) {
-      const info = await run(endpoint.dockerCommand, ['info', '--format', '{{.ServerVersion}}'], { env: dockerEnv, timeoutMs: 10_000, signal })
-      if (info.code === 0) return info.stdout.trim()
-      if (signal?.aborted) throw new Error(TEXT.cancelled)
-      if (Date.now() > until) throw new Error(`Docker in the virtual machine did not answer: ${lastLines(info.stderr, 1)}`)
+      const reply = await run(endpoint.dockerCommand, args, { env: dockerEnv, timeoutMs: 10_000, signal })
+      goOn(signal)
+      const version = reply.stdout.trim()
+      if (reply.code === 0 && serverVersion.test(version)) return version
+      if (Date.now() > until) {
+        const reason = reply.code === 0 ? 'invalid Docker server version' : lastLines(reply.stderr, 1)
+        throw new Error(`Docker in the virtual machine did not answer: ${reason}`)
+      }
       await sleep(500, undefined, { signal }).catch(() => undefined)
     }
   }
