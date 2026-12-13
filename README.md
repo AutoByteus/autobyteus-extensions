@@ -69,10 +69,14 @@ CLI uses its own config folder, never the user's `~/.docker`. `computer-engine/s
 downloads (`PINS`: URL and SHA-256 from each upstream's checksums).
 
 The setup record (`engine.json`) identifies the installed programs and the machine's original image.
-Only a missing record or the unreleased 770 format (a `pins` object without an `image` field) lets Install
-clear the previous machine and set up a new one. If the record cannot be read, is invalid JSON or has
-an unrecognized format, Install, Update and Start refuse to proceed. Status reports the same reason.
-The machine and its files stay intact. Restore access to the record before retrying; do not delete it.
+Install can clear the previous machine and set up a new one only if the record is missing or matches
+the exact unreleased 770 format. That format has only one top-level field, `pins`. It contains exactly
+`lima`, `image`, `engine` and `cli`, each a SHA-256 hash of 64 lowercase hexadecimal characters.
+
+A missing top-level `image` field alone does not identify a 770 record. If the record is unreadable,
+invalid JSON or an unrecognized format, Install, Update and Start refuse to proceed. Status reports the
+same reason. The machine and its files stay intact. Restore a readable, valid record before retrying;
+do not delete it.
 
 First setup downloads and verifies all four pinned files, reusing verified cached copies. It creates
 and provisions the machine offline, stops it and writes the record. An update keeps the machine, disk
