@@ -79,9 +79,9 @@ downloads (`BUILDS[platform].pins`: URL and SHA-256).
 Install downloads about 1 GB on Mac or 0.90 GiB on Linux and uses about 4 GB of disk. The first computer of each
 kind downloads its own image (about 1.2 GB, or 2.3 GB with AutoByteus). The machine's disk can grow to 100 GB.
 
-For Ubuntu 26.04, the Mac VM description sets Lima's `param.internal_netplanOptional` to the string
-`"true"`. This marks the network interface as optional during boot so startup does not wait for the
-interface rename. It does not disable networking.
+For Ubuntu 26.04, both the Mac and Linux VM descriptions set Lima's `param.internal_netplanOptional`
+to the string `"true"`. This keeps the early network-online wait from blocking on an interface rename.
+Networking and DHCP stay enabled. The engine still waits for the guest and Docker to answer.
 
 The setup record (`engine.json`) identifies the installed programs and the machine's original image.
 Install can clear the previous machine and set up a new one only if the record is missing or matches
@@ -118,9 +118,11 @@ platform's pinned file names, each still checked against its pin. `scripts/lib/e
 programs (the Computer Engine's with test pins and a scripted `limactl` and `docker`), the Your VPN
 server part and page against a stand-in for core's host network, packing, the catalog check and signing.
 
-The Computer Engine tests check the generated first-setup and in-place update YAML. To validate both
-files with the pinned Lima 2.3.1 parser, set `TEST_LIMACTL` to the absolute path of its verified
-`limactl` binary when running `npm test`. This extra check parses the files; it does not boot a VM.
+The Computer Engine tests check setup and in-place update YAML for both platforms. Linux tests also
+check the exact shares on start and after an access change. For the Mac setup and update files,
+the AC-A5 test optionally runs `limactl validate` when `TEST_LIMACTL` points to the verified Lima
+2.3.1 binary (absolute path). Validate Linux output separately with the pinned Linux parser.
+Validation checks the description, not whether the VM boots or the guest has working networking.
 
 ## Releasing
 

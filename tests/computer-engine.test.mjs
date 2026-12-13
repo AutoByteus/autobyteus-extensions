@@ -892,6 +892,22 @@ const LINUX_FOLDERS = [
 const startWith = (part, ctx, hostFolders = LINUX_FOLDERS) => part.actions.start(ctx, { json: { hostFolders } })
 const machineFile = (ctx, name) => path.join(ctx.shortDir, 'c', name)
 const yamlOf = (ctx) => fs.readFile(machineFile(ctx, 'lima.yaml'), 'utf8')
+// Check the description on disk, including the original image when an update offers a newer one.
+const assertLinuxBoot = (ctx, yaml, folders) => {
+  assert.match(yaml, /^vmType: qemu\nos: Linux\narch: x86_64\n/)
+  assert.match(yaml, /^firmware:\n  legacyBIOS: true\nimages:$/m)
+  const image = PINS_LINUX.image
+  const location = JSON.stringify(path.join(ctx.dir, 'downloads', image.file))
+  assert.ok(yaml.includes(`images:\n- location: ${location}\n  arch: x86_64\n  digest: "sha256:${image.sha256}"\nmountType: 9p\n`))
+  const mounts = folders.map(({ path, mountPoint, writable }) =>
+    `- location: "${path}"\n  mountPoint: "${mountPoint}"\n  writable: ${writable}\n  9p:\n    cache: "mmap"`).join('\n')
+  assert.equal(yaml.match(/^mounts:(.*?)^containerd:/ms)?.[1], mounts ? `\n${mounts}\n` : ' []\n')
+  assert.match(yaml, /^containerd: \{ system: false, user: false \}$/m)
+  assert.equal(yaml.match(/^param:/gm)?.length, 1)
+  assert.equal(yaml.match(/internal_netplanOptional/g)?.length, 1)
+  assert.match(yaml, /^param:\n  internal_netplanOptional: "true"\nhostResolver:$/m)
+  assert.ok(yaml.includes('  hostSocket: "{{.Dir}}/sock/docker.sock"'))
+}
 const installedLinux = async () => {
   const ctx = await newCase('linux-x64')
   await linuxEngine().install(ctx)
@@ -929,16 +945,13 @@ test('Linux setup: three checked files for four roles, only the CLI on the host;
   assert.deepEqual(await fs.readdir(path.join(ctx.dir, 'docker')), ['docker'])
   assert.ok((await limaCalls(ctx)).includes(`limactl copy ${path.join(ctx.dir, 'downloads', 'linux.tgz')} c:/tmp/docker-linux.tgz`))
   assert.deepEqual(await stamp(ctx), stampOf(PINS_LINUX))
-  const yaml = await yamlOf(ctx)
-  assert.match(yaml, /^vmType: qemu\nos: Linux\narch: x86_64\n/)
-  assert.match(yaml, /firmware:\n  legacyBIOS: true\nimages:/)
-  assert.match(yaml, /  arch: x86_64\n  digest: "sha256:[0-9a-f]{64}"\nmountType: 9p\nmounts: \[\]/)
+  const created = await fs.readFile(path.join(ctx.dir, 'vm.yaml'), 'utf8')
+  assertLinuxBoot(ctx, created, [])
+  assert.equal(await yamlOf(ctx), created)
   assert.deepEqual(await part.status(ctx), { ready: true, message: TEXT.stopped })
   const endpoint = await startWith(part, ctx)
   assert.equal(endpoint.dockerHost, `unix://${machineFile(ctx, 'sock/docker.sock')}`)
-  const mounts = LINUX_FOLDERS.map(({ path, mountPoint, writable }) =>
-    `- location: "${path}"\n  mountPoint: "${mountPoint}"\n  writable: ${writable}\n  9p:\n    cache: "mmap"`).join('\n')
-  assert.ok((await yamlOf(ctx)).includes(`mounts:\n${mounts}\ncontainerd:`))
+  assertLinuxBoot(ctx, await yamlOf(ctx), LINUX_FOLDERS)
 })
 
 test('Linux: conflicting file identities fail before changes; a corrupted shared archive never provisions', async () => {
@@ -969,6 +982,7 @@ test('Linux CR-6: KVM loss blocks a boot, not a running machine with identical t
   assert.deepEqual(await limaCalls(ctx), [])
   const endpoint = await startWith(linuxEngine(), ctx)
   const runningYaml = await yamlOf(ctx)
+  assertLinuxBoot(ctx, runningYaml, LINUX_FOLDERS)
   host.asked.length = 0
   assert.deepEqual(await denied.status(ctx), { ready: true, message: TEXT.running })
   assert.deepEqual(await startWith(denied, ctx), endpoint)
@@ -978,7 +992,7 @@ test('Linux CR-6: KVM loss blocks a boot, not a running machine with identical t
   assert.equal(await yamlOf(ctx), runningYaml)
   assert.deepEqual(await limaCalls(ctx), ['limactl start c --tty=false', 'limactl stop c'])
   await startWith(linuxEngine(), ctx, changed)
-  assert.match(await yamlOf(ctx), /mountPoint: "\/host\/w\/home\/ann\/Tax 2025"/)
+  assertLinuxBoot(ctx, await yamlOf(ctx), changed)
   await startWith(linuxEngine(), ctx)
   assert.equal(await yamlOf(ctx), runningYaml)
 })
@@ -999,12 +1013,21 @@ test('Linux: a failed forced stop cannot rewrite a broken machine; uncertain lis
 
 test('Linux DS-015: no unchanged transfers, one shared transfer for two placements, original image and disk', async () => {
   const ctx = await installedLinux()
+  // Start with grants so stale setup YAML cannot be mistaken for a maintenance rewrite.
+  const current = linuxEngine()
+  await startWith(current, ctx)
+  await current.actions.stop(ctx)
+  const granted = await yamlOf(ctx)
+  assertLinuxBoot(ctx, granted, LINUX_FOLDERS)
+  await fs.rm(fake(ctx, 'calls.log'))
   const folder = path.join(ctx.dir, 'downloads')
   await fs.rm(path.join(folder, PINS_LINUX.lima.file))
   await fs.rm(path.join(folder, PINS_LINUX.cli.file))
   const imageOnly = { ...PINS_LINUX, image: LINUX_NEW.image }
   for (const pins of [PINS_LINUX, imageOnly]) await linuxEngine(scriptedHost(), pins).install(ctx)
   assert.deepEqual(ctx.progressed, [])
+  assert.equal(await yamlOf(ctx), granted)
+  assert.deepEqual(await limaCalls(ctx), [])
   assert.deepEqual(await fs.readdir(folder), [PINS_LINUX.image.file])
   const part = linuxEngine(scriptedHost(), { ...LINUX_NEW, lima: PINS_LINUX.lima })
   await part.install(ctx)
@@ -1022,8 +1045,7 @@ test('Linux DS-015: no unchanged transfers, one shared transfer for two placemen
   assert.deepEqual(script.split('\n'), ['set -eu', 'systemctl stop docker.service',
     'tar -xzf /tmp/docker-linux.tgz -C /usr/local/bin --strip-components=1', 'rm /tmp/docker-linux.tgz', 'systemctl start docker.service'])
   assert.deepEqual(JSON.parse(await fs.readFile(fake(ctx, 'stamp-at-boot.json'), 'utf8')), markedOf(PINS_LINUX, ['cli', 'engine']))
-  assert.match(await yamlOf(ctx), /mounts: \[\]/)
-  assert.ok((await yamlOf(ctx)).includes(`digest: "sha256:${PINS_LINUX.image.sha256}"`))
+  assertLinuxBoot(ctx, await yamlOf(ctx), [])
   assert.deepEqual(await stamp(ctx), stampOf({ ...PINS_LINUX, engine: LINUX_NEW.engine, cli: LINUX_NEW.cli }))
   await assertRetained(ctx)
 })
