@@ -68,6 +68,10 @@ macOS's 104 bytes; a folder still too long is refused at Install before any down
 CLI uses its own config folder, never the user's `~/.docker`. `computer-engine/server/index.mjs` pins every file it
 downloads (`PINS`: URL and SHA-256 from each upstream's checksums).
 
+For Ubuntu 26.04, the Mac VM description sets Lima's `param.internal_netplanOptional` to the string
+`"true"`. This marks the network interface as optional during boot so startup does not wait for the
+interface rename. It does not disable networking.
+
 The setup record (`engine.json`) identifies the installed programs and the machine's original image.
 Install can clear the previous machine and set up a new one only if the record is missing or matches
 the exact unreleased 770 format. That format has only one top-level field, `pins`. It contains exactly
@@ -99,6 +103,10 @@ within core's 5 s. An extension developer can set
 `npm test` (Node 22, no dependencies): the Voice Input, Tailscale and Computer Engine server parts against scripted
 programs (the Computer Engine's with test pins and a scripted `limactl` and `docker`), the Your VPN
 server part and page against a stand-in for core's host network, packing, the catalog check and signing.
+
+The Computer Engine tests check the generated first-setup and in-place update YAML. To validate both
+files with the pinned Lima 2.3.1 parser, set `TEST_LIMACTL` to the absolute path of its verified
+`limactl` binary when running `npm test`. This extra check parses the files; it does not boot a VM.
 
 ## Releasing
 
