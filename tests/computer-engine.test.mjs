@@ -1338,3 +1338,81 @@ test('Linux: interrupted guest script keeps both Docker roles marked and forces 
   assert.deepEqual(await stamp(ctx), stampOf(candidate))
   await assertRetained(ctx)
 })
+
+test('Linux: the new Docker cannot be copied into the machine: no guest step runs, the machine is stopped by force and kept, the retry finishes', async () => {
+  const ctx = await installedLinux()
+  await steer(ctx, 'fail-copy', 'scp: write failed')
+  await assert.rejects(linuxEngine(scriptedHost(), LINUX_NEW).install(ctx), {
+    message: 'Docker could not be copied into the virtual machine: scp: write failed',
+  })
+  assert.ok(!(await limaCalls(ctx)).some((line) => line.startsWith('limactl shell')))
+  assert.equal((await limaCalls(ctx)).at(-1), 'limactl stop --force c')
+  assert.deepEqual(await stamp(ctx), markedOf(PINS_LINUX, ['lima', 'cli', 'engine']))
+  assert.deepEqual(await linuxEngine().status(ctx), { ready: false, message: TEXT.notSetUp })
+  await assertRetained(ctx)
+  await unsteer(ctx, 'fail-copy')
+  await linuxEngine(scriptedHost(), LINUX_NEW).install(ctx)
+  assert.deepEqual(await stamp(ctx), stampOf(LINUX_NEW, PINS_LINUX.image))
+  await assertRetained(ctx)
+})
+
+test('Linux: a new program archive that cannot be unpacked leaves the old program in place and the machine stopped; the retry finishes', async () => {
+  const ctx = await installedLinux()
+  await fs.writeFile(path.join(files, 'lima-broken.tar.gz'), 'not an archive')
+  const broken = { ...LINUX_NEW, lima: await pinOf('Lima 2', 'lima-broken.tar.gz') }
+  await assert.rejects(linuxEngine(scriptedHost(), broken).install(ctx), /lima-broken\.tar\.gz could not be unpacked/)
+  assert.equal(await versionOf(path.join(ctx.dir, 'lima', 'bin', 'limactl')), '1')
+  assert.deepEqual(await limaCalls(ctx), [])
+  assert.deepEqual(await stamp(ctx), markedOf(PINS_LINUX, ['lima', 'cli', 'engine']))
+  assert.deepEqual(await linuxEngine().status(ctx), { ready: false, message: TEXT.notSetUp })
+  await assertRetained(ctx)
+  await linuxEngine(scriptedHost(), LINUX_NEW).install(ctx)
+  assert.deepEqual((await fs.readdir(ctx.dir)).filter((name) => /\.(new|old|tmp)$/.test(name)), [])
+  assert.deepEqual(await stamp(ctx), stampOf(LINUX_NEW, PINS_LINUX.image))
+  await assertRetained(ctx)
+})
+
+test('Linux: Docker that does not answer after the swap: the machine stopped by force and kept, the update unfinished; the retry finishes', async (t) => {
+  const ctx = await installedLinux()
+  await steer(ctx, 'fail-docker')
+  // The engine waits LIMITS.docker by the clock: move the clock past it after the first unanswered question.
+  t.mock.timers.enable({ apis: ['Date'], now: Date.now() })
+  ctx.afterReply = () => t.mock.timers.tick(LIMITS.docker + 1)
+  await assert.rejects(linuxEngine(scriptedHost(), LINUX_NEW).install(ctx), {
+    message: 'Docker in the virtual machine did not answer: Cannot connect to the Docker daemon',
+  })
+  t.mock.timers.reset()
+  ctx.afterReply = undefined
+  assert.equal(await probeCount(ctx), 1)
+  assert.equal((await limaCalls(ctx)).at(-1), 'limactl stop --force c')
+  assert.deepEqual(await stamp(ctx), markedOf(PINS_LINUX, ['lima', 'cli', 'engine']))
+  assert.deepEqual(await linuxEngine().status(ctx), { ready: false, message: TEXT.notSetUp })
+  await assertRetained(ctx)
+  await unsteer(ctx, 'fail-docker')
+  await linuxEngine(scriptedHost(), LINUX_NEW).install(ctx)
+  assert.deepEqual(await stamp(ctx), stampOf(LINUX_NEW, PINS_LINUX.image))
+  await assertRetained(ctx)
+})
+
+test('Linux: the replaced program cannot be removed after the swap: the update stays unfinished; the retry clears it and finishes', async (t) => {
+  const ctx = await installedLinux()
+  const old = path.join(ctx.dir, 'lima.old')
+  const rm = fs.rm
+  let removals = 0
+  // The first removal of lima.old clears a leftover before the swap; the second follows it.
+  const fault = t.mock.method(fs, 'rm', async (target, options) => {
+    if (target === old && ++removals === 2) throw new Error('injected cleanup failure')
+    return rm(target, options)
+  })
+  await assert.rejects(linuxEngine(scriptedHost(), LINUX_NEW).install(ctx), /injected cleanup failure/)
+  fault.mock.restore()
+  assert.equal(await exists(old), true)
+  assert.equal(await versionOf(path.join(ctx.dir, 'lima', 'bin', 'limactl')), '2')
+  assert.deepEqual(await stamp(ctx), markedOf(PINS_LINUX, ['lima', 'cli', 'engine']))
+  assert.deepEqual(await linuxEngine().status(ctx), { ready: false, message: TEXT.notSetUp })
+  await assertRetained(ctx)
+  await linuxEngine(scriptedHost(), LINUX_NEW).install(ctx)
+  assert.deepEqual((await fs.readdir(ctx.dir)).filter((name) => /\.(new|old|tmp)$/.test(name)), [])
+  assert.deepEqual(await stamp(ctx), stampOf(LINUX_NEW, PINS_LINUX.image))
+  await assertRetained(ctx)
+})
