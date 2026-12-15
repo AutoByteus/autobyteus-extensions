@@ -1,9 +1,9 @@
 // The Computer Engine's server part (id `computer-engine`; AutoByteus extension contract, version 4, §4;
 // `provides: "computer-engine"`, autobyteus-770 C-2, autobyteus-808 C-2).
 //
-// It runs computers for the user and his agents in a small Linux virtual machine on this computer: Lima (vz) with
-// Docker Engine inside, rootful, from Docker's static files. Nothing is installed outside ctx.dir and ctx.shortDir; no
-// administrator password is needed. An update replaces only the changed programs and keeps the machine (DS-015).
+// Lima runs a Linux machine with rootful Docker inside: vz on Apple silicon, QEMU with KVM on Linux x86_64.
+// The part installs nothing outside ctx.dir and ctx.shortDir. It checks Linux prerequisites but never installs them.
+// An update replaces only the changed programs and keeps the machine (DS-015).
 // Core calls its role actions: `start { hostFolders }` (each folder at its own `mountPoint`, autobyteus-808 C-2) answers where its Docker listens, `stop {}` stops the machine
 // (every container in it stops with it). A stop never waits behind a start: it cancels it (autobyteus-770 C-2, SR-008).
 // One self-contained module: Node built-ins only.
@@ -17,10 +17,10 @@
 //   engine.json     the stamp (autobyteus-808 C-D) { pins: { lima, cli, engine }, image: { file, sha256 } }: the programs
 //                   set up and the original image; its absence (not an unreadable record) means not set up
 // ctx.shortDir (core's short folder for this role, `<app data>/vm/<6 hex>`; created here) is LIMA_HOME: the machine `c`
-// (its disk and sockets), whose socket paths must stay under macOS's 104 bytes (autobyteus-770 SR-007).
+// (its disk and sockets), whose socket paths must stay under the platform's limit (autobyteus-770 SR-007).
 import { spawn } from 'node:child_process'
 import { createHash } from 'node:crypto'
-import { createReadStream, createWriteStream } from 'node:fs'
+import { constants as fsConstants, createReadStream, createWriteStream } from 'node:fs'
 import fs from 'node:fs/promises'
 import os from 'node:os'
 import path from 'node:path'
@@ -31,7 +31,7 @@ import { setTimeout as sleep } from 'node:timers/promises'
 // ── 1. Pins and layout: what it is made of, where everything is, how it runs a program and shares a folder ──
 
 /** The pinned files: each upstream's own checksum (Lima's SHA256SUMS, Ubuntu's SHA256SUMS; Docker's static files hashed). */
-export const PINS = Object.freeze({
+const DARWIN_ARM64_PINS = Object.freeze({
   lima: Object.freeze({
     label: 'Lima 2.3.1', file: 'lima-2.3.1-Darwin-arm64.tar.gz',
     url: 'https://github.com/lima-vm/lima/releases/download/v2.3.1/lima-2.3.1-Darwin-arm64.tar.gz',
@@ -53,18 +53,47 @@ export const PINS = Object.freeze({
     sha256: 'd014808f55a299eb8f61c8c13c47fc673bf8092a92ff87c48b33dc975fe895f6',
   }),
 })
-/** A developer's folder of the pinned files (named as `PINS[].file`), read at each install; each is still SHA-checked. */
+// One archive supplies two independently replaceable programs on Linux.
+const DOCKER_LINUX_X86_64 = Object.freeze({
+  label: 'Docker 29.10.2', file: 'docker-29.10.2-linux-x86_64.tgz',
+  url: 'https://download.docker.com/linux/static/stable/x86_64/docker-29.10.2.tgz',
+  sha256: '6813af07af22b513006ef8c5a06ce9de8e19342274fdd300999ebd11ef5501d9',
+})
+const LINUX_X64_PINS = Object.freeze({
+  lima: Object.freeze({
+    label: 'Lima 2.3.1', file: 'lima-2.3.1-Linux-x86_64.tar.gz',
+    url: 'https://github.com/lima-vm/lima/releases/download/v2.3.1/lima-2.3.1-Linux-x86_64.tar.gz',
+    sha256: '7689effbf7725295236084c620d8f6c53e3a5a8d262f14c92fd2e19459e51f13',
+  }),
+  image: Object.freeze({
+    label: 'Ubuntu 26.04', file: 'ubuntu-26.04-server-cloudimg-amd64-20261129.img',
+    url: 'https://cloud-images.ubuntu.com/releases/resolute/release-20261129/ubuntu-26.04-server-cloudimg-amd64.img',
+    sha256: '28e6cfe70a195c262710462f8047639f7948b48adcb4a3f1417fe1a53850ab6d',
+  }),
+  engine: DOCKER_LINUX_X86_64,
+  cli: DOCKER_LINUX_X86_64,
+})
+
+// Limits include the socket's terminating NUL. Linux uses SeaBIOS and QEMU-enforced Read;
+// mmap on every 9p mount avoids stale host contents with the default Read cache.
+export const BUILDS = Object.freeze({
+  'darwin-arm64': Object.freeze({
+    pins: DARWIN_ARM64_PINS,
+    vm: Object.freeze({ vmType: 'vz', arch: 'aarch64', mountType: 'virtiofs' }),
+    socketLimit: 104,
+    hostCheck: null,
+  }),
+  'linux-x64': Object.freeze({
+    pins: LINUX_X64_PINS,
+    vm: Object.freeze({ vmType: 'qemu', arch: 'x86_64', mountType: '9p', ninePCache: 'mmap', legacyBIOS: true }),
+    socketLimit: 108,
+    hostCheck: checkLinuxX64Host,
+  }),
+})
+/** A developer's folder of the pinned files (named as each pin's `file`), read at each install; each is still SHA-checked. */
 export const DOWNLOADS_ENV = 'AUTOBYTEUS_COMPUTER_ENGINE_DOWNLOADS'
-const PLATFORM = 'darwin-arm64'
 const INSTANCE = 'c'
 const TOOL_PATH = '/usr/bin:/bin:/usr/sbin:/sbin'
-
-/**
- * macOS's limit for a Unix socket's path, in bytes with its closing NUL (UNIX_PATH_MAX). Lima refuses an instance whose
- * longest socket path reaches it (instance.Create, with filenames.LongestSock: `ssh.sock` and a 16-digit suffix), and a
- * hostSocket that reaches it (limayaml validate). Lima measures the instance folder after resolving symlinks.
- */
-export const UNIX_PATH_MAX = 104
 const LONGEST_LIMA_SOCKET = 'ssh.sock.1234567890123456'
 
 export const TEXT = Object.freeze({
@@ -75,15 +104,113 @@ export const TEXT = Object.freeze({
   cancelled: 'The Computer Engine was stopped while it started.',
   noBuild: (platform) => `The Computer Engine has no build for ${platform}.`,
   noShortDir: 'This AutoByteus gives the Computer Engine no short folder (ctx.shortDir): update AutoByteus.',
-  pathTooLong: (dir, bytes) => `The Computer Engine cannot run from ${dir}: macOS allows a socket path of at most ${UNIX_PATH_MAX - 1} `
-    + `characters, and the virtual machine's would have ${bytes}. Nothing was downloaded.`,
+  pathTooLong: (dir, bytes, limit) => `The Computer Engine cannot run from ${dir}: this system allows a socket path of at most `
+    + `${limit - 1} bytes, and the virtual machine's would have ${bytes}. Nothing was downloaded.`,
 })
 
 /** Bounds, in ms: core stops a server part within 5 s (graceful 3 s, then forced). */
 export const LIMITS = Object.freeze({
   create: 600_000, boot: 180_000, docker: 60_000, list: 4_000, lifecycleList: 400,
+  statusListLinux: 3_000, qemuVersion: 1_000,
   stopGraceful: 60_000, stopForced: 10_000, lifecycleGraceful: 3_000, lifecycleForced: 1_400,
 })
+
+// ── Linux host requirements and guidance (DS-004). No privileged operations. ──
+/** The host's facts, read on this computer; tests give a scripted one. */
+const realHost = Object.freeze({
+  /** 'ok', 'absent' (no /dev/kvm) or 'denied' (it cannot be opened read-write). */
+  openKvm: () => fs.open('/dev/kvm', fsConstants.O_RDWR)
+    .then((handle) => handle.close().then(() => 'ok'), (error) => (error.code === 'ENOENT' ? 'absent' : 'denied')),
+  /** The program's path on TOOL_PATH (the PATH limactl gets), or null. */
+  findProgram: async (name) => {
+    for (const dir of TOOL_PATH.split(':')) {
+      const file = path.join(dir, name)
+      if (await fs.access(file, fsConstants.X_OK).then(() => true, () => false)) return file
+    }
+    return null
+  },
+  /** `x.y.z` from `<program> --version` within `timeoutMs`, or null. */
+  qemuVersion: async (program, timeoutMs) =>
+    (await run(program, ['--version'], { env: { PATH: TOOL_PATH }, timeoutMs })).stdout.match(/version (\d+\.\d+(?:\.\d+)?)/)?.[1] ?? null,
+  osRelease: () => fs.readFile('/etc/os-release', 'utf8').catch(() => ''),
+})
+
+/** The host check's texts for x86_64 (autobyteus-27 design § The host check's steps). */
+export const HOST_STEPS = Object.freeze({
+  qemuProgram: 'qemu-system-x86_64',
+  minQemu: Object.freeze([6, 2]),
+  retry: Object.freeze({
+    fresh: ', and Install again.',
+    retained: '. Reopen Settings → Extensions and retry the action you chose when it is available.',
+    start: '. When the Computer Engine is on, try starting a computer again.',
+  }),
+  /** Packages per distribution family: its install command, QEMU's packages, ssh's package. */
+  families: Object.freeze({
+    debian: Object.freeze({ install: 'sudo apt install --no-install-recommends', qemu: 'qemu-system-x86 qemu-utils', ssh: 'openssh-client' }),
+    fedora: Object.freeze({ install: 'sudo dnf install', qemu: 'qemu-system-x86-core qemu-img', ssh: 'openssh-clients' }),
+    arch: Object.freeze({ install: 'sudo pacman -S', qemu: 'qemu-base', ssh: 'openssh' }),
+  }),
+  /** Another distribution: what to install, named. */
+  other: Object.freeze({ qemu: 'QEMU (qemu-system-x86_64 and qemu-img)', ssh: 'the OpenSSH client' }),
+  needs: Object.freeze({
+    kvmAbsent: 'hardware virtualization (/dev/kvm is missing)',
+    kvmDenied: 'access to /dev/kvm',
+    qemuMissing: 'QEMU (qemu-system-x86_64 and qemu-img in /usr/bin)',
+    qemuOld: (found) => `QEMU 6.2 or newer (this computer has ${found})`,
+    sshMissing: 'the OpenSSH client (ssh)',
+  }),
+  firmware: "turn on virtualization (Intel VT-x or AMD-V) in this computer's firmware settings",
+  update: 'update to a release of your distribution with QEMU 6.2 or newer (for example Ubuntu 22.04, Debian 12 or Fedora 36)',
+  group: 'sudo usermod -aG kvm $USER',
+})
+
+const joinAnd = (items) => (items.length < 2 ? items.join('') : `${items.slice(0, -1).join(', ')} and ${items.at(-1)}`)
+
+/** The family from /etc/os-release: `ID` and the whole words of `ID_LIKE`. RHEL-like systems ship QEMU outside TOOL_PATH. */
+const familyOf = (osRelease) => {
+  const field = (key) => osRelease.match(new RegExp(`^${key}=(.*)$`, 'm'))?.[1].trim().replace(/^(["'])(.*)\1$/, '$2').toLowerCase() ?? ''
+  const words = [field('ID'), ...field('ID_LIKE').split(/\s+/)]
+  if (words.includes('debian') || words.includes('ubuntu')) return 'debian'
+  if (field('ID') === 'fedora') return 'fedora'
+  if (words.includes('arch')) return 'arch'
+  return 'other'
+}
+
+const olderThan = (version, [major, minor]) => {
+  const [foundMajor, foundMinor] = version.split('.').map(Number)
+  return foundMajor < major || (foundMajor === major && foundMinor < minor)
+}
+
+/** linux-x64's host check: null, or one line naming what is missing and the one step that adds it (REQ-002). */
+async function checkLinuxX64Host(host, context) {
+  const s = HOST_STEPS
+  const kvm = await host.openKvm()
+  const [qemuPath, imgPath, sshPath] = await Promise.all([s.qemuProgram, 'qemu-img', 'ssh'].map((name) => host.findProgram(name)))
+  const found = qemuPath && imgPath ? await host.qemuVersion(qemuPath, LIMITS.qemuVersion) : null
+  // A version that cannot be read counts as ok: Lima then fails at boot with its own message.
+  const qemu = !(qemuPath && imgPath) ? 'missing' : found && olderThan(found, s.minQemu) ? 'old' : 'ok'
+  const ssh = sshPath ? 'ok' : 'missing'
+  const needs = [
+    kvm === 'absent' && s.needs.kvmAbsent, kvm === 'denied' && s.needs.kvmDenied,
+    qemu === 'missing' && s.needs.qemuMissing, qemu === 'old' && s.needs.qemuOld(found),
+    ssh === 'missing' && s.needs.sshMissing,
+  ].filter(Boolean)
+  if (needs.length === 0) return null
+  const parts = [kvm === 'absent' && s.firmware, qemu === 'old' && s.update].filter(Boolean)
+  const commands = []
+  if (qemu === 'missing' || ssh === 'missing') {
+    const family = familyOf(await host.osRelease())
+    const packages = s.families[family]
+    const which = [qemu === 'missing' && 'qemu', ssh === 'missing' && 'ssh'].filter(Boolean)
+    if (packages) commands.push(`${packages.install} ${which.map((name) => packages[name]).join(' ')}`)
+    else parts.push(`install ${joinAnd(which.map((name) => s.other[name]))} with your distribution's packages`)
+  }
+  if (kvm === 'denied') commands.push(s.group)
+  if (commands.length) parts.push(`run: ${commands.join(' && ')}`)
+  const todo = parts.join('; then ')
+  return `The Computer Engine needs ${joinAnd(needs)}. ${todo[0].toUpperCase()}${todo.slice(1)}`
+    + `${kvm === 'denied' ? ', then log out and back in' : ''}${s.retry[context]}`
+}
 
 /** Where everything is: the machine in ctx.shortDir, the rest in ctx.dir. */
 const layout = (ctx) => {
@@ -108,7 +235,7 @@ const layoutIn = (dir, shortDir) => ({
 const dockerSocket = (l) => path.join(l.instance, 'sock', 'docker.sock')
 
 /**
- * Refuses a ctx.shortDir whose machine's sockets would pass macOS's limit, before anything is downloaded or created
+ * Refuses a ctx.shortDir whose machine's sockets would reach the platform limit, before anything is downloaded or created
  * (CRR-001 F-1): the longest of Lima's own sockets and Docker's, measured on its real path as Lima measures it.
  */
 const realPathOf = async (dir) => {
@@ -117,10 +244,10 @@ const realPathOf = async (dir) => {
   return fs.realpath(resolved).catch(async () => (parent === resolved ? resolved : path.join(await realPathOf(parent), path.basename(resolved))))
 }
 
-const checkSocketPaths = async (ctx) => {
+const checkSocketPaths = async (ctx, limit) => {
   const real = layoutIn(ctx.dir, await realPathOf(layout(ctx).limaHome))
   const bytes = Math.max(...[path.join(real.instance, LONGEST_LIMA_SOCKET), dockerSocket(real)].map((p) => Buffer.byteLength(p)))
-  if (bytes >= UNIX_PATH_MAX) throw new Error(TEXT.pathTooLong(ctx.shortDir, bytes))
+  if (bytes >= limit) throw new Error(TEXT.pathTooLong(ctx.shortDir, bytes, limit))
 }
 
 const exists = (file) => fs.access(file).then(() => true, () => false)
@@ -171,21 +298,22 @@ const sha256Of = (file) => new Promise((resolve, reject) => {
  * The machine's description: our own, no Lima template, nothing downloaded by Lima; `image` the one it was made from
  * (the stamp's); the host folders it shares, each at its own mount point (C-2).
  */
-const vmYaml = (ctx, image, hostFolders) => {
+const vmYaml = (ctx, vm, image, hostFolders) => {
   const memoryGiB = Math.max(4, Math.floor(os.totalmem() / 2 ** 30 / 2))
+  const cache = vm.ninePCache ? `\n  9p:\n    cache: ${JSON.stringify(vm.ninePCache)}` : ''
   const mounts = hostFolders.map((folder) => `- location: ${JSON.stringify(folder.path)}\n  mountPoint: ${JSON.stringify(folder.mountPoint)}`
-    + `\n  writable: ${folder.writable}`).join('\n')
-  return `vmType: vz
+    + `\n  writable: ${folder.writable}${cache}`).join('\n')
+  return `vmType: ${vm.vmType}
 os: Linux
-arch: aarch64
+arch: ${vm.arch}
 cpus: ${os.cpus().length}
 memory: ${memoryGiB}GiB
 disk: 100GiB
-images:
+${vm.legacyBIOS ? 'firmware:\n  legacyBIOS: true\n' : ''}images:
 - location: ${JSON.stringify(path.join(layout(ctx).downloads, image.file))}
-  arch: aarch64
+  arch: ${vm.arch}
   digest: "sha256:${image.sha256}"
-mountType: virtiofs
+mountType: ${vm.mountType}
 mounts:${hostFolders.length ? `\n${mounts}` : ' []'}
 containerd: { system: false, user: false }
 ssh:
@@ -204,18 +332,41 @@ portForwards:
 /** The `mounts:` block of a lima.yaml as `vmYaml` writes it: the folders a machine shares. */
 const mountsOf = (yaml) => /^mounts:(.*?)^[a-zA-Z]\w*:/ms.exec(yaml)?.[1] ?? null
 
-/** Tests supply local pins and a download directory with scripted limactl and docker. */
-export function createComputerEngine({ pins = PINS, env = process.env } = {}) {
+/** Deduplicate only the selected transfers, not the program replacements or their stamp entries. */
+const transfers = (pins, names, retainedImage) => {
+  const files = new Map()
+  for (const name of names) files.set(pins[name].file, pins[name])
+  // A transfer must not overwrite an unchanged program's archive or this machine's original image.
+  for (const pin of [pins.lima, pins.cli, pins.engine, retainedImage ?? pins.image]) {
+    const selected = files.get(pin.file)
+    if (selected && selected.sha256 !== pin.sha256) throw new Error(`Conflicting SHA-256 pins for ${pin.file}.`)
+  }
+  return [...files.values()]
+}
+const goOn = (signal) => { if (signal.aborted) throw new Error(TEXT.cancelled) }
+
+/** Tests supply local builds, a scripted host and archives with scripted limactl and docker. */
+export function createComputerEngine({ builds = BUILDS, host = realHost, env = process.env } = {}) {
   // ── 1. Pins and layout (continued): the programs, the stamp, the machine's own commands, program placement ──
+  const buildFor = (ctx) => {
+    if (!Object.hasOwn(builds, ctx.platform)) throw new Error(TEXT.noBuild(ctx.platform))
+    return builds[ctx.platform]
+  }
+  const checkHost = async (build, context, signal) => {
+    goOn(signal)
+    const reason = await build.hostCheck?.(host, context)
+    goOn(signal)
+    if (reason) throw new Error(reason)
+  }
   // Updates replace only changed programs. A machine keeps its original image (DEC-022).
   const PROGRAMS = ['lima', 'cli', 'engine']
-  const ownPins = Object.fromEntries(PROGRAMS.map((name) => [name, pins[name].sha256]))
+  const ownPins = (pins) => Object.fromEntries(PROGRAMS.map((name) => [name, pins[name].sha256]))
   /** A program an update has begun to replace (C-D, SR-025): equal to no pin, so no version reads as set up. */
   const REPLACING = 'replacing'
   const limactl = (ctx, args, timeoutMs, signal) => {
     const l = layout(ctx)
     // Only what limactl needs; HOME in ctx.dir and LIMA_HOME in ctx.shortDir, so nothing lands in ~/.lima or
-    // ~/Library/Caches/lima.
+    // the user's Lima cache.
     return run(l.limactl, args, { env: { PATH: TOOL_PATH, HOME: l.home, LIMA_HOME: l.limaHome }, timeoutMs, signal })
   }
 
@@ -239,19 +390,22 @@ export function createComputerEngine({ pins = PINS, env = process.env } = {}) {
     return { pins: recorded, image: { file: image.file, sha256: image.sha256 } }
   }
   /** Atomic (SR-025): a write cut short leaves the earlier stamp. */
-  const writeStamp = async (ctx, stampPins, image) => {
+  const writeStamp = async (ctx, stampPins, image, signal) => {
+    goOn(signal)
     const file = layout(ctx).stamp
     await fs.writeFile(`${file}.tmp`, `${JSON.stringify({ pins: stampPins, image }, null, 2)}\n`)
+    goOn(signal)
     await fs.rename(`${file}.tmp`, file)
   }
-  const changedPrograms = (stamp) => PROGRAMS.filter((name) => stamp.pins[name] !== ownPins[name])
-  const setUpStamp = (ctx) => readStamp(layout(ctx).stamp)
-    .then((stamp) => stamp && changedPrograms(stamp).length === 0 ? stamp : null)
+  const changedPrograms = (stamp, pins) => PROGRAMS.filter((name) => stamp.pins[name] !== pins[name].sha256)
+  const setUpStamp = (ctx, pins) => readStamp(layout(ctx).stamp)
+    .then((stamp) => stamp && changedPrograms(stamp, pins).length === 0 ? stamp : null)
 
   /** The machine's status from `limactl list --json` (one JSON object a line): Running, Stopped, Broken, or Absent. */
-  const vmState = async (ctx, timeoutMs = LIMITS.list) => {
+  const vmState = async (ctx, timeoutMs = LIMITS.list, signal) => {
     if (!(await exists(layout(ctx).limactl))) return 'Absent'
-    const listed = await limactl(ctx, ['list', '--json'], timeoutMs)
+    const listed = await limactl(ctx, ['list', '--json'], timeoutMs, signal)
+    if (listed.cancelled) throw new Error(TEXT.cancelled)
     if (listed.code !== 0) throw new Error(`limactl list failed: ${lastLines(listed.stderr)}`)
     for (const line of listed.stdout.split('\n')) {
       try {
@@ -260,6 +414,11 @@ export function createComputerEngine({ pins = PINS, env = process.env } = {}) {
       } catch { /* not an instance line */ }
     }
     return 'Absent'
+  }
+
+  const requireStopped = async (ctx, signal) => {
+    const state = await vmState(ctx, LIMITS.list, signal)
+    if (state !== 'Stopped') throw new Error(state === 'Absent' ? TEXT.notSetUp : 'The virtual machine did not stop.')
   }
 
   const endpointOf = (ctx) => ({
@@ -271,12 +430,19 @@ export function createComputerEngine({ pins = PINS, env = process.env } = {}) {
   const waitForDocker = async (ctx, deadlineMs, signal) => {
     const endpoint = endpointOf(ctx)
     const dockerEnv = { PATH: TOOL_PATH, DOCKER_HOST: endpoint.dockerHost, DOCKER_CONFIG: endpoint.dockerConfig }
+    // The built-in version command asks the daemon without info's discovery of host CLI plugins.
+    const args = ['version', '--format', '{{.Server.Version}}']
+    const serverVersion = /^\d+\.\d+\.\d+(?:-[0-9a-z-]+(?:\.[0-9a-z-]+)*)?(?:\+[0-9a-z-]+(?:\.[0-9a-z-]+)*)?$/i
     const until = Date.now() + deadlineMs
     for (;;) {
-      const info = await run(endpoint.dockerCommand, ['info', '--format', '{{.ServerVersion}}'], { env: dockerEnv, timeoutMs: 10_000, signal })
-      if (info.code === 0) return info.stdout.trim()
-      if (signal?.aborted) throw new Error(TEXT.cancelled)
-      if (Date.now() > until) throw new Error(`Docker in the virtual machine did not answer: ${lastLines(info.stderr, 1)}`)
+      const reply = await run(endpoint.dockerCommand, args, { env: dockerEnv, timeoutMs: 10_000, signal })
+      goOn(signal)
+      const version = reply.stdout.trim()
+      if (reply.code === 0 && serverVersion.test(version)) return version
+      if (Date.now() > until) {
+        const reason = reply.code === 0 ? 'invalid Docker server version' : lastLines(reply.stderr, 1)
+        throw new Error(`Docker in the virtual machine did not answer: ${reason}`)
+      }
       await sleep(500, undefined, { signal }).catch(() => undefined)
     }
   }
@@ -288,7 +454,7 @@ export function createComputerEngine({ pins = PINS, env = process.env } = {}) {
    * returns, and the stop that cancelled it stops the machine.
    */
   const stopVm = async (ctx, { gracefulMs, forcedMs, listMs = LIMITS.list, forced = false, signal }) => {
-    const state = await vmState(ctx, listMs).catch(() => 'Running')
+    const state = await vmState(ctx, listMs, signal).catch(() => 'Running')
     if (state === 'Absent' || (state === 'Stopped' && !forced)) return
     if (!forced) {
       const graceful = await limactl(ctx, ['stop', INSTANCE], gracefulMs, signal)
@@ -299,31 +465,34 @@ export function createComputerEngine({ pins = PINS, env = process.env } = {}) {
     if (stopped.code !== 0 && !stopped.cancelled) throw new Error(`The virtual machine did not stop: ${lastLines(stopped.stderr)}`)
   }
 
-  const unpack = async (archive, into) => {
+  const unpack = async (archive, into, members) => {
     await fs.mkdir(into, { recursive: true })
-    const unpacked = await run('/usr/bin/tar', ['-xzf', archive, '-C', into], { env: { PATH: TOOL_PATH }, timeoutMs: 120_000 })
+    const unpacked = await run('/usr/bin/tar', ['-xzf', archive, '-C', into, ...members], { env: { PATH: TOOL_PATH }, timeoutMs: 120_000 })
     if (unpacked.code !== 0) throw new Error(`${path.basename(archive)} could not be unpacked: ${lastLines(unpacked.stderr)}`)
   }
 
   /** A program's files: unpacked beside its folder (`lima.new`, `docker.new`), then renamed over it (DS-015). */
-  const placeProgram = async (ctx, name) => {
+  const placeProgram = async (ctx, name, pins) => {
     const l = layout(ctx)
     const [target, inside] = name === 'lima' ? [l.lima, ''] : [l.cli, 'docker']
     const [staged, old] = [`${target}.new`, `${target}.old`]
     for (const folder of [staged, old]) await fs.rm(folder, { recursive: true, force: true })
-    await unpack(path.join(l.downloads, pins[name].file), staged)
+    await unpack(path.join(l.downloads, pins[name].file), staged, name === 'cli' ? ['docker/docker'] : [])
     await fs.rename(target, old).catch((error) => { if (error.code !== 'ENOENT') throw error })
     await fs.rename(path.join(staged, inside), target)
     for (const folder of [staged, old]) await fs.rm(folder, { recursive: true, force: true })
   }
 
   /** Docker Engine's static files into the running machine by `script` (installing or updating), then Docker asked. */
-  const engineIntoVm = async (ctx, script, done) => {
-    let step = await limactl(ctx, ['copy', path.join(layout(ctx).downloads, pins.engine.file), `${INSTANCE}:/tmp/docker-linux.tgz`], LIMITS.docker)
+  const engineIntoVm = async (ctx, script, done, signal) => {
+    const archive = path.join(layout(ctx).downloads, buildFor(ctx).pins.engine.file)
+    let step = await limactl(ctx, ['copy', archive, `${INSTANCE}:/tmp/docker-linux.tgz`], LIMITS.docker, signal)
+    goOn(signal)
     if (step.code !== 0) throw new Error(`Docker could not be copied into the virtual machine: ${lastLines(step.stderr)}`)
-    step = await limactl(ctx, ['shell', INSTANCE, 'sudo', 'sh', '-c', script], LIMITS.create)
+    step = await limactl(ctx, ['shell', INSTANCE, 'sudo', 'sh', '-c', script], LIMITS.create, signal)
+    goOn(signal)
     if (step.code !== 0) throw new Error(`Docker could not be ${done} in the virtual machine: ${lastLines(step.stderr)}`)
-    ctx.log(`install: Docker ${await waitForDocker(ctx, LIMITS.docker)} answers in the virtual machine`)
+    ctx.log(`install: Docker ${await waitForDocker(ctx, LIMITS.docker, signal)} answers in the virtual machine`)
   }
 
   // ── 2. Set-up: a new machine ──
@@ -380,7 +549,8 @@ export function createComputerEngine({ pins = PINS, env = process.env } = {}) {
   }
 
   /** One pinned file into downloads/, streamed and hashed; a kept file that matches its pin is not fetched again. */
-  const download = async (ctx, pin, index, count) => {
+  const download = async (ctx, pin, index, count, signal) => {
+    goOn(signal)
     const l = layout(ctx)
     const target = path.join(l.downloads, pin.file)
     if ((await exists(target)) && (await sha256Of(target)) === pin.sha256) {
@@ -403,7 +573,7 @@ export function createComputerEngine({ pins = PINS, env = process.env } = {}) {
         total = (await fs.stat(source)).size
         body = createReadStream(source)
       } else {
-        const response = await fetch(source, { redirect: 'follow' })
+        const response = await fetch(source, { redirect: 'follow', signal })
         if (!response.ok || !response.body) throw new Error(`HTTP ${response.status}`)
         total = Number(response.headers.get('content-length')) || 0
         body = Readable.fromWeb(response.body)
@@ -418,7 +588,7 @@ export function createComputerEngine({ pins = PINS, env = process.env } = {}) {
           callback(null, chunk)
         },
       })
-      await pipeline(body, meter, createWriteStream(part))
+      await pipeline(body, meter, createWriteStream(part), { signal })
     } catch (error) {
       await fs.rm(part, { force: true })
       throw new Error(`Could not download ${pin.label}: ${error.message}`)
@@ -431,30 +601,34 @@ export function createComputerEngine({ pins = PINS, env = process.env } = {}) {
   }
 
   /** A new machine: created from this version's image and provisioned offline, stopped, then the stamp. */
-  const setUp = async (ctx) => {
+  const setUp = async (ctx, build, signal) => {
     const l = layout(ctx)
+    const { pins, vm } = build
     await fs.rm(l.stamp, { force: true })
     await deleteVm(ctx)
     try {
       for (const folder of [l.home, l.dockerConfig]) await fs.rm(folder, { recursive: true, force: true })
-      for (const name of ['lima', 'cli']) await placeProgram(ctx, name)
+      for (const name of ['lima', 'cli']) await placeProgram(ctx, name, pins)
       await fs.mkdir(l.home, { recursive: true })
       await fs.mkdir(l.dockerConfig, { recursive: true })
       await fs.writeFile(path.join(l.dockerConfig, 'config.json'), '{}\n')
       await fs.mkdir(l.limaHome, { recursive: true })
-      await fs.writeFile(l.createYaml, vmYaml(ctx, pins.image, []))
+      await fs.writeFile(l.createYaml, vmYaml(ctx, vm, pins.image, []))
+      await checkHost(build, 'fresh', signal)
       ctx.progress({ message: 'Creating the virtual machine', percent: null })
       ctx.log('install: creating the virtual machine')
-      const step = await limactl(ctx, ['start', '--name', INSTANCE, '--tty=false', l.createYaml], LIMITS.create)
+      const step = await limactl(ctx, ['start', '--name', INSTANCE, '--tty=false', l.createYaml], LIMITS.create, signal)
+      goOn(signal)
       if (step.code !== 0) throw new Error(`The virtual machine could not be created: ${lastLines(step.stderr)}`)
       ctx.progress({ message: 'Installing Docker in the virtual machine', percent: null })
       ctx.log('install: installing Docker in the virtual machine')
-      await engineIntoVm(ctx, provisionScript(), 'installed')
-      await stopVm(ctx, { gracefulMs: LIMITS.stopGraceful, forcedMs: LIMITS.stopForced })
-      await writeStamp(ctx, ownPins, { file: pins.image.file, sha256: pins.image.sha256 })
+      await engineIntoVm(ctx, provisionScript(), 'installed', signal)
+      await stopVm(ctx, { gracefulMs: LIMITS.stopGraceful, forcedMs: LIMITS.stopForced, signal })
+      await requireStopped(ctx, signal)
+      await writeStamp(ctx, ownPins(pins), { file: pins.image.file, sha256: pins.image.sha256 }, signal)
       ctx.log('install: the virtual machine is set up and stopped')
     } catch (error) {
-      await deleteVm(ctx).catch(() => undefined)
+      if (!signal.aborted) await deleteVm(ctx).catch(() => undefined)
       throw error
     }
   }
@@ -465,47 +639,61 @@ export function createComputerEngine({ pins = PINS, env = process.env } = {}) {
 
   // Keep the disk and volumes. Boot without shared folders only to update Docker Engine (DS-015).
   // Mark the changed programs before replacing any: a retry repeats them until the final stamp (SR-025).
-  const updateInPlace = async (ctx, stamp, changed) => {
+  const updateInPlace = async (ctx, stamp, changed, build, signal) => {
+    const { pins, vm } = build
     ctx.log(`install: updating ${changed.map((name) => pins[name].label).join(', ')}; the virtual machine is kept`)
-    await writeStamp(ctx, { ...stamp.pins, ...Object.fromEntries(changed.map((name) => [name, REPLACING])) }, stamp.image)
+    await writeStamp(ctx, { ...stamp.pins, ...Object.fromEntries(changed.map((name) => [name, REPLACING])) }, stamp.image, signal)
     for (const name of changed.filter((name) => name !== 'engine')) {
+      goOn(signal)
       ctx.progress({ message: `Updating to ${pins[name].label}`, percent: null })
-      await placeProgram(ctx, name)
+      await placeProgram(ctx, name, pins)
     }
     if (changed.includes('engine')) {
+      await requireStopped(ctx, signal)
+      await checkHost(build, 'retained', signal)
       ctx.progress({ message: 'Starting the virtual machine', percent: null })
-      await fs.writeFile(layout(ctx).instanceYaml, vmYaml(ctx, stamp.image, []))
+      await fs.writeFile(layout(ctx).instanceYaml, vmYaml(ctx, vm, stamp.image, []))
       try {
-        const started = await limactl(ctx, ['start', INSTANCE, '--tty=false'], LIMITS.boot)
+        const started = await limactl(ctx, ['start', INSTANCE, '--tty=false'], LIMITS.boot, signal)
+        goOn(signal)
         if (started.code !== 0) throw new Error(`The virtual machine did not start: ${lastLines(started.stderr)}`)
         ctx.progress({ message: `Updating Docker in the virtual machine to ${pins.engine.label}`, percent: null })
-        await engineIntoVm(ctx, updateEngineScript(), 'updated')
+        await engineIntoVm(ctx, updateEngineScript(), 'updated', signal)
       } catch (error) {
-        await stopVm(ctx, { forced: true, forcedMs: LIMITS.stopForced }).catch(() => undefined)
+        if (!signal.aborted) await stopVm(ctx, { forced: true, forcedMs: LIMITS.stopForced, signal }).catch(() => undefined)
         throw error
       }
-      await stopVm(ctx, { gracefulMs: LIMITS.stopGraceful, forcedMs: LIMITS.stopForced })
+      await stopVm(ctx, { gracefulMs: LIMITS.stopGraceful, forcedMs: LIMITS.stopForced, signal })
+      await requireStopped(ctx, signal)
     }
-    await writeStamp(ctx, ownPins, stamp.image)
+    await writeStamp(ctx, ownPins(pins), stamp.image, signal)
     ctx.log('install: updated; the virtual machine is kept and stopped')
   }
 
-  const install = async (ctx) => {
-    if (ctx.platform !== PLATFORM) throw new Error(TEXT.noBuild(ctx.platform))
-    await checkSocketPaths(ctx)
+  const prepare = async (ctx, signal) => {
+    const build = buildFor(ctx)
+    const { pins } = build
+    await checkSocketPaths(ctx, build.socketLimit)
     const l = layout(ctx)
     const stamp = await readStamp(l.stamp)
+    const needed = stamp ? changedPrograms(stamp, pins) : Object.keys(pins)
+    const files = transfers(pins, needed, stamp?.image)
+    await checkHost(build, stamp ? 'retained' : 'fresh', signal)
+    if (stamp && !(await exists(l.instance))) throw new Error(TEXT.notSetUp)
+    // An interrupted Lima placement may itself need repair before we can list the kept machine.
+    if (stamp && needed.length && await exists(l.limactl)) await requireStopped(ctx, signal)
     if (!stamp) await clearUnfinished(ctx)
     await fs.mkdir(l.downloads, { recursive: true })
-    const needed = stamp ? changedPrograms(stamp) : Object.keys(pins)
     try {
-      for (const [index, name] of needed.entries()) await download(ctx, pins[name], index, needed.length)
+      for (const [index, pin] of files.entries()) await download(ctx, pin, index, files.length, signal)
     } finally {
       await removePartials(l)
     }
-    if (!stamp) await setUp(ctx)
+    goOn(signal)
+    if (!stamp) await setUp(ctx, build, signal)
     else if (needed.length === 0) ctx.log('install: the virtual machine is kept: its programs did not change')
-    else await updateInPlace(ctx, stamp, needed)
+    else await updateInPlace(ctx, stamp, needed, build, signal)
+    goOn(signal)
     const keep = new Set([...PROGRAMS.map((name) => pins[name].file), (stamp?.image ?? pins.image).file])
     for (const name of await fs.readdir(l.downloads)) {
       if (!keep.has(name)) await fs.rm(path.join(l.downloads, name), { recursive: true, force: true })
@@ -519,6 +707,12 @@ export function createComputerEngine({ pins = PINS, env = process.env } = {}) {
   let queue = Promise.resolve()
   const active = new Set()
   let lifecycleStop = Promise.resolve()
+  // Core serializes install separately. Register it for cancellation without making lifecycle stop wait behind it.
+  const install = async (ctx) => {
+    const entry = { kind: 'install', controller: new AbortController() }
+    active.add(entry)
+    try { await prepare(ctx, entry.controller.signal) } finally { active.delete(entry) }
+  }
   const enqueue = (kind, operation) => {
     const entry = { kind, controller: new AbortController() }
     active.add(entry)
@@ -551,34 +745,38 @@ export function createComputerEngine({ pins = PINS, env = process.env } = {}) {
 
   const start = (ctx, input) => {
     return enqueue('start', async (signal) => {
-      const goOn = () => { if (signal.aborted) throw new Error(TEXT.cancelled) }
-      goOn()
+      goOn(signal)
+      const build = buildFor(ctx)
       const hostFolders = hostFoldersOf(input?.json)
-      await checkSocketPaths(ctx)
-      const stamp = await setUpStamp(ctx)
+      await checkSocketPaths(ctx, build.socketLimit)
+      const stamp = await setUpStamp(ctx, build.pins)
       if (!stamp) throw new Error(TEXT.notSetUp)
-      let state = await vmState(ctx)
-      goOn()
+      let state = await vmState(ctx, LIMITS.list, signal)
+      goOn(signal)
       if (state === 'Absent') throw new Error(TEXT.notSetUp)
-      const yaml = vmYaml(ctx, stamp.image, hostFolders)
+      const yaml = vmYaml(ctx, build.vm, stamp.image, hostFolders)
       // Never an endpoint with other folders than these (C-2): a machine left running with others starts again.
       if (state === 'Running' && mountsOf(await fs.readFile(layout(ctx).instanceYaml, 'utf8').catch(() => '')) !== mountsOf(yaml)) {
         ctx.log('start: the running virtual machine shares other folders; it starts again with these')
         await stopVm(ctx, { gracefulMs: LIMITS.stopGraceful, forcedMs: LIMITS.stopForced, signal })
-        goOn()
+        await requireStopped(ctx, signal)
         state = 'Stopped'
       }
       if (state !== 'Running') {
-        if (state !== 'Stopped') await limactl(ctx, ['stop', '--force', INSTANCE], LIMITS.stopForced, signal)
-        goOn()
+        if (state !== 'Stopped') {
+          await stopVm(ctx, { forced: true, forcedMs: LIMITS.stopForced, signal })
+          await requireStopped(ctx, signal)
+        }
+        await checkHost(build, 'start', signal)
         // The folders apply at each start: the machine's own lima.yaml is rewritten while it is stopped.
         await fs.writeFile(layout(ctx).instanceYaml, yaml)
         ctx.log(`start: starting the virtual machine with ${hostFolders.length} shared folder(s)`)
         const started = await limactl(ctx, ['start', INSTANCE, '--tty=false'], LIMITS.boot, signal)
-        goOn()
+        goOn(signal)
         if (started.code !== 0) throw new Error(`the virtual machine did not start: ${lastLines(started.stderr)}`)
       }
       await waitForDocker(ctx, LIMITS.docker, signal)
+      goOn(signal)
       return endpointOf(ctx)
     })
   }
@@ -596,11 +794,11 @@ export function createComputerEngine({ pins = PINS, env = process.env } = {}) {
 
   /**
    * The node stops, or the extension is turned off, updated or removed: bounded, inside core's 5 s, behind no action.
-   * Every action in flight is cancelled (a start, or a stop action, which then answers with this one), and the machine
+   * Every install and action in flight is cancelled (a stop action then answers with this one), and the machine
    * stopped by force; with nothing in flight, graceful for 3 s first.
    */
   const stopForLifecycle = (ctx) => {
-    const forced = cancel(['start', 'stop'])
+    const forced = cancel(['start', 'stop', 'install'])
     const listMs = LIMITS.lifecycleList
     const stopping = stopVm(ctx, forced
       ? { forced, forcedMs: LIMITS.lifecycleGraceful + LIMITS.lifecycleForced, listMs }
@@ -612,12 +810,19 @@ export function createComputerEngine({ pins = PINS, env = process.env } = {}) {
 
   // ── 5. Status ──
   const status = async (ctx) => {
+    const build = buildFor(ctx)
     try {
-      const state = (await setUpStamp(ctx)) ? await vmState(ctx) : 'Absent'
+      const budget = build.hostCheck ? LIMITS.statusListLinux : LIMITS.list
+      const state = (await setUpStamp(ctx, build.pins)) ? await vmState(ctx, budget) : 'Absent'
       if (state === 'Absent') return { ready: false, message: TEXT.notSetUp }
+      if (build.hostCheck && state !== 'Running') {
+        if (state !== 'Stopped') return { ready: false, message: `Virtual machine status: ${state}.` }
+        const message = await build.hostCheck(host, 'start')
+        if (message) return { ready: false, message }
+      }
       return { ready: true, message: state === 'Running' ? TEXT.running : TEXT.stopped }
     } catch (error) {
-      if (!(error instanceof StampUnreadable)) throw error
+      if (!(error instanceof StampUnreadable) && !build.hostCheck) throw error
       return { ready: false, message: error.message }
     }
   }
