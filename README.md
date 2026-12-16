@@ -21,10 +21,28 @@ scripts/                pack, check-catalog, sign-catalog
 
 | Extension | Offered on | What it downloads |
 | --- | --- | --- |
-| `voice-input` | the desktop app's own node | the voice runtime (pinned 0.3.2, `AutoByteus/autobyteus-voice-runtime`) and its speech model |
+| `voice-input` | every node | nothing on install; Built-in prepares the transcription server (runtime 0.4.0) and speech model once |
 | Tailscale (`private-network-tailscale`) | every node | the AutoByteus Tailscale program (pinned 0.2.0, `AutoByteus/autobyteus-tailscale`): this node joins the owner's tailnet as a machine of its own; `provides: "private-network"` |
 | Your VPN (`private-network-own-vpn`) | every node not in a container | nothing: it uses the VPN this computer is already on (WireGuard, OpenVPN, …); `provides: "private-network"`, `networkKind: "routed"`, contract version 2 |
 | Computer Engine (`computer-engine`) | nodes outside containers on Apple silicon Macs or Linux x86_64 | about 1 GB on Mac or 0.90 GiB on Linux, each file pinned by SHA-256: Lima 2.3.1, the Ubuntu 26.04 cloud image, Docker Engine and CLI 29.10.2; about 4 GB of disk after Install, growing with computers' images to 100 GB at most, freed by Remove; `provides: "computer-engine"`, contract version 4 |
+
+### Voice Input
+
+Choose a transcription provider on each node. Built-in runs on macOS, Linux x64 and Windows x64.
+Other server works on every platform, including Linux ARM64. Enter the base URL, a key if required and
+the model name for services that need it. Recordings go to that address; HTTPS is required outside
+loopback and private networks. Use only a trusted LAN or encrypted private network with plain HTTP.
+
+The server part sends mono 16 kHz WAV by multipart POST to /v1/audio/transcriptions. GET /v1/models
+checks reachability and authorization, not whether a particular model will work. There is no automatic
+provider switch. Keys stay in the node's private settings file. Only the owner can reveal them. Built-in
+listens only on loopback unless shared. Sharing creates a key required even locally. A new key invalidates
+the old one; turning sharing off forgets both port and key. Changing to Other server keeps the download
+but stops the server. Remove deletes settings and downloaded files.
+
+Updating from 1.0.0 overlays the small runtime files without rebuilding the environment or fetching the
+model. It preserves language and selects Built-in with sharing off. For development, point
+AUTOBYTEUS_VOICE_INPUT_MANIFEST_URL at a manifest for 0.4.0. The archive checksum is still checked.
 
 ### Your VPN (`private-network-own-vpn`): a routed network provider
 
@@ -128,6 +146,9 @@ Validation checks the description, not whether the VM boots or the guest has wor
 
 Nothing is released without the founder's word.
 
+**Voice Input's order**: runtime v0.4.0 → package voice-input-v2.0.0 → AutoByteus with its
+settings changes and published mobile privacy policy → catalog last. Each requires explicit approval.
+
 **The Tailscale extension's order** (each step on the founder's word): release the program
 (`AutoByteus/autobyteus-tailscale`, `v<version>`) → fill `PROGRAM_SHA256` in `private-network-tailscale/server/index.mjs`
 from that release's `SHA256SUMS` → release the package (`private-network-tailscale-v<version>`) → its catalog entry
@@ -143,7 +164,7 @@ gives each shared folder its mount point (autobyteus-808) is released first; the
 entry: its `extension.json` fields (`provides` included) plus `packageUrl` and `sha256` from that release.
 
 1. **A package.** Raise the version in `<id>/extension.json`, merge, then push the tag `<id>-v<version>` (for example
-   `voice-input-v1.0.0`). The workflow *Release an extension* tests, packs and publishes `<id>-<version>.tar.gz` and
+   `voice-input-v2.0.0`). The workflow *Release an extension* tests, packs and publishes `<id>-<version>.tar.gz` and
    its `.sha256` on that tag's release (never Latest). Nodes do not see it yet.
 2. **The catalog.** Put the entry in `catalog.json`: the package's `extension.json` fields plus
    `packageUrl` (`https://github.com/AutoByteus/autobyteus-extensions/releases/download/<id>-v<version>/<id>-<version>.tar.gz`)
