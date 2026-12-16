@@ -304,7 +304,9 @@ test('one stale status refresh, no secrets from a reflected key', async t => {
   reply = { error: { message: 'Invalid key: fixture-secret' } }
   await assert.rejects(send(), /failed \(HTTP 400\)/)
   code = 200
-  reply = { text: 'fixture-secret' }
+  reply = { text: 'Unexpected header: Bearer fixture-secret' }
+  await assert.rejects(send(), /Invalid transcription server reply/)
+  reply = { text: 'hi', language: 'fixture-secret' }
   await assert.rejects(send(), /Invalid transcription server reply/)
 })
 

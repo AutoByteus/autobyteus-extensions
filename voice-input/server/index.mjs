@@ -294,7 +294,7 @@ async function send(p, bytes, language, signal) {
     const safe = typeof reason === 'string' && !(p.apiKey && reason.includes(p.apiKey))
     throw new TranscriptionError('failed', safe && reason || `The transcription server failed (HTTP ${n}).`)
   }
-  if (p.apiKey && [body.text, body.language].some(s => s === p.apiKey)) {
+  if (p.apiKey && [body.text, body.language].some(s => typeof s === 'string' && s.includes(p.apiKey))) {
     throw new TranscriptionError('failed', 'Invalid transcription server reply.')
   }
   const text = body.text.trim()
