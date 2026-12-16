@@ -102,6 +102,16 @@ afterEach(async () => {
   for (const k of ['TEST_PAUSE','TEST_CRASH','TEST_FAIL','TEST_EVENTS']) delete process.env[k]
 })
 
+test('Auto describes language detection in both locales and the HTML fallback', async () => {
+  const settings = await fs.readFile('voice-input/ui/settings.js', 'utf8')
+  const html = await fs.readFile('voice-input/ui/index.html', 'utf8')
+  const english = 'Auto (detects the language)'
+  assert.equal(settings.match(/\ben:\s*\{.*?\bauto:\s*'([^']+)'/s)?.[1], english)
+  assert.equal(settings.match(/'zh-CN':\s*\{.*?\bauto:\s*'([^']+)'/s)?.[1], '自动（识别语言）')
+  assert.ok(html.includes(`<option value="auto" data-i18n="auto">${english}</option>`))
+  for (const source of [settings, html]) assert.doesNotMatch(source, /English or Chinese|英文或中文/i)
+})
+
 test('fresh install is empty; no-build node can use another server', async () => {
   await part.install(ctx)
   assert.deepEqual(await fs.readdir(ctx.dir), [])
@@ -266,6 +276,24 @@ for (const operation of ['Off','Remove','Update','endpoint']) {
     await assert.rejects(json('installation.json'), /ENOENT/)
   })
 }
+
+test('Update with a saved provider keeps settings and installation byte-for-byte without downloading', async t => {
+  await part.stop(ctx)
+  await put('settings.json', { language: 'zh', provider: { kind: 'built-in', sharing: null } })
+  await put('installation.json', {
+    runtimeVersion: '0.4.0', backendKind: 'mlx', entrypoint: 'bin/voice-input-worker', modelId: 'sample',
+  })
+  const snapshot = () => Promise.all(['settings.json', 'installation.json'].map(file => fs.readFile(path.join(ctx.dir, file))))
+  const original = await snapshot()
+  const requests = []
+  const record = req => requests.push(req.url)
+  api.on('request', record)
+  t.after(() => api.off('request', record))
+
+  await part.install(ctx)
+  assert.deepEqual(requests, [])
+  assert.deepEqual(await snapshot(), original)
+})
 
 test('Update keeps language, environment and model even across interrupted overlay', async () => {
   await part.stop(ctx)

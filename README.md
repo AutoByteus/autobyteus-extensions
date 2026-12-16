@@ -33,6 +33,10 @@ Other server works on every platform, including Linux ARM64. Enter the base URL,
 the model name for services that need it. Recordings go to that address; HTTPS is required outside
 loopback and private networks. Use only a trusted LAN or encrypted private network with plain HTTP.
 
+**Auto (detects the language)** leaves language detection to the transcription server. Voice Input
+omits the `language` field for Auto and sends `en` for English or `zh` for Chinese. Updating from 2.0.0
+to 2.0.1 keeps your provider and language settings without downloading the runtime or model again.
+
 The server part sends mono 16 kHz WAV by multipart POST to /v1/audio/transcriptions. GET /v1/models
 checks reachability and authorization, not whether a particular model will work. There is no automatic
 provider switch. Keys stay in the node's private settings file. Only the owner can reveal them. Built-in
@@ -146,8 +150,12 @@ Validation checks the description, not whether the VM boots or the guest has wor
 
 Nothing is released without the founder's word.
 
-**Voice Input's order**: runtime v0.4.0 → package voice-input-v2.0.0 → AutoByteus with its
-settings changes and published mobile privacy policy → catalog last. Each requires explicit approval.
+**Voice Input**: for 2.0.1, release the package (`voice-input-v2.0.1`) and verify its archive and
+checksum. Then obtain separate approval to update and publish the signed catalog. This label fix
+requires no new runtime or app release.
+
+For 2.0.0 the order was runtime v0.4.0 → package voice-input-v2.0.0 → AutoByteus with its
+settings changes and published mobile privacy policy → catalog last.
 
 **The Tailscale extension's order** (each step on the founder's word): release the program
 (`AutoByteus/autobyteus-tailscale`, `v<version>`) → fill `PROGRAM_SHA256` in `private-network-tailscale/server/index.mjs`
