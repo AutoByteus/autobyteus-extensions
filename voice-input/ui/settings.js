@@ -35,7 +35,7 @@ const TEXT = {
     modelLabel: 'Model (if needed)', modelPlaceholder: 'e.g. gpt-4o-mini-transcribe',
     sharedWarning: 'Other computers will lose access. Sharing again makes a new address and key.',
     save: 'Save', saving: 'Saving…', saved: 'Saved',
-    language: 'Language', auto: 'Auto (English or Chinese)', english: 'English', chinese: 'Chinese',
+    language: 'Language', auto: 'Auto (detects the language)', english: 'English', chinese: 'Chinese',
   },
   'zh-CN': {
     loading: '正在加载…', off: '请先开启语音输入，再更改设置。',
@@ -61,7 +61,7 @@ const TEXT = {
     modelLabel: '模型（需要时填写）', modelPlaceholder: '例如 gpt-4o-mini-transcribe',
     sharedWarning: '其他电脑将无法再使用。以后重新允许时，会生成新的地址和密钥。',
     save: '保存', saving: '正在保存…', saved: '已保存',
-    language: '语言', auto: '自动（英文或中文）', english: '英文', chinese: '中文',
+    language: '语言', auto: '自动（识别语言）', english: '英文', chinese: '中文',
   },
 };
 // Voice Input's status, for a Chinese app: by `status.reason.code` and its fields, not by its English message. A code
