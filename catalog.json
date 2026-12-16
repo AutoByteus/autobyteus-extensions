@@ -3,24 +3,25 @@
     {
       "id": "voice-input",
       "name": "Voice Input",
-      "description": "Dictate instead of typing. Speech becomes text on this computer. Uses the microphone; downloads about 2 GB on install.",
-      "version": "1.0.0",
+      "description": "Dictate instead of typing, with built-in transcription (up to 1.8 GB, downloaded once) or another server.",
+      "version": "2.0.0",
       "contractVersion": 1,
-      "offeredOn": "desktop-node",
+      "offeredOn": "every-node",
       "platforms": [
         "darwin-arm64",
         "darwin-x64",
         "linux-x64",
+        "linux-arm64",
         "win32-x64"
       ],
       "translations": {
         "zh-CN": {
           "name": "语音输入",
-          "description": "用说话代替打字。语音在这台电脑上转成文字。使用麦克风；安装时下载约 2 GB。"
+          "description": "用说话代替打字。可使用内置转写（需一次性下载，最多约 1.8 GB）或其他服务器。"
         }
       },
-      "packageUrl": "https://github.com/AutoByteus/autobyteus-extensions/releases/download/voice-input-v1.0.0/voice-input-1.0.0.tar.gz",
-      "sha256": "57e0a541be18f3af12b0b18c177dfe98f29b63952dfed5dcef8903670a8caf8d"
+      "packageUrl": "https://github.com/AutoByteus/autobyteus-extensions/releases/download/voice-input-v2.0.0/voice-input-2.0.0.tar.gz",
+      "sha256": "6589eb6442f3ba209865ede2f9a7a78804d264145dbead6ba2907b86393dbfd3"
     },
     {
       "id": "private-network-tailscale",
