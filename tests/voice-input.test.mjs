@@ -1,135 +1,340 @@
-// Voice Input's server part (contract §4) against a scripted voice runtime: a real manifest and runtime archive served
-// over local HTTP, whose worker is a small Node script speaking the runtime's protocol (prepare; serve: ready, one JSON
-// line per request and reply; a failed start writes one stderr line and exits 1, like runtime 0.3.2).
+// C-1..7 through the real part, a small launcher archive, and a loopback-only endpoint.
 import assert from 'node:assert/strict'
 import { createHash } from 'node:crypto'
 import fs from 'node:fs/promises'
 import http from 'node:http'
 import os from 'node:os'
 import path from 'node:path'
-import { after, before, beforeEach, test } from 'node:test'
-import { pathToFileURL } from 'node:url'
+import { test, before, after, beforeEach, afterEach } from 'node:test'
+import { setTimeout as delay } from 'node:timers/promises'
 import { packTarGz } from '../scripts/lib/tar-gz.mjs'
 
-const WORKER = `#!/usr/bin/env node
-const fs = require('node:fs'); const readline = require('node:readline');
-const [command, ...args] = process.argv.slice(2); const arg = (name) => args[args.indexOf(name) + 1];
-if (command === 'prepare') { fs.mkdirSync(arg('--model-path'), { recursive: true }); fs.appendFileSync(process.env.FAKE_WORKER_LOG, 'prepare\\n'); process.exit(0); }
-fs.appendFileSync(process.env.FAKE_WORKER_LOG, 'serve\\n');
-if (process.env.FAKE_WORKER_FAIL) { process.stderr.write('loading\\nVoice Input worker could not start the mlx backend: FileNotFoundError: ffmpeg\\n'); process.exit(1); }
-setTimeout(() => process.stdout.write(JSON.stringify({ type: 'ready', backendKind: arg('--backend') }) + '\\n'), 60);
-readline.createInterface({ input: process.stdin }).on('line', (line) => {
-  const request = JSON.parse(line); const size = fs.statSync(request.audioPath).size;
-  process.stdout.write(JSON.stringify({ requestId: request.requestId, ok: true, text: 'heard ' + size + ' bytes (' + request.languageMode + ')', noSpeech: false, detectedLanguage: 'en', error: null }) + '\\n');
-});
+const launcher = `#!/usr/bin/env node
+const fs = require('node:fs'), http = require('node:http')
+const args = process.argv.slice(2)
+const arg = name => args[args.indexOf(name) + 1]
+const log = x => fs.appendFileSync(process.env.TEST_EVENTS, x + '\\n')
+if (args[0] === 'prepare') {
+  if (!arg('--lock-file').endsWith('prepare.lock')) process.exit(2)
+  log('prepare')
+  if (process.env.TEST_PAUSE) {
+    console.error('{"type":"waiting-for-lock"}')
+    setInterval(() => {}, 100)
+  } else fs.mkdirSync(arg('--model-path'), { recursive: true })
+} else {
+  const key = process.env.AUTOBYTEUS_TRANSCRIPTION_API_KEY
+  if (args[0] !== 'serve-http' || (arg('--host') === '0.0.0.0') !== Boolean(key) || args.includes(key)) process.exit(2)
+  const server = http.createServer((req, res) => {
+    req.resume()
+    if (key && req.headers.authorization !== 'Bearer ' + key) res.writeHead(401)
+    res.end(JSON.stringify({text: ' heard ', language: 'en'}))
+  })
+  server.on('error', () => { console.error('port ' + arg('--port') + ' is in use by another program.'); process.exit(1) })
+  if (process.env.TEST_FAIL) { console.error('Could not load.'); process.exit(1) }
+  log('start')
+  process.stdin.resume().on('end', () => process.exit(0))
+  setTimeout(() => server.listen(Number(arg('--port')), '127.0.0.1', () => {
+    log('up')
+    console.log(JSON.stringify({type: 'listening', port: server.address().port}))
+    if (process.env.TEST_CRASH) setTimeout(() => { console.error('Model crashed.'); process.exit(1) }, 100)
+  }), 100)
+}
 `
-
-let server, base, root, workerLog, part, n = 0
-const archive = packTarGz([{ name: 'bin/voice-input-worker', data: Buffer.from(WORKER) }, { name: 'voice_input_worker.py', data: Buffer.from('# stand-in') }])
-const platform = `${process.platform}-${process.arch}`
-const [os_, cpu] = platform.split('-')
-const ctxOf = (logs = [], progress = []) => ({ dir: path.join(root, 'voice-input', 'data'), platform, log: (line) => logs.push(line), progress: (p) => progress.push(p) })
-const load = async () => (await import(`${pathToFileURL(path.resolve('voice-input/server/index.mjs')).href}?test=${++n}`)).default
-const calls = async () => (await fs.readFile(workerLog, 'utf8').catch(() => '')).split('\n').filter(Boolean)
-
-before(async () => {
-  server = http.createServer((request, response) => {
-    if (request.url === '/manifest.json') {
-      response.end(JSON.stringify({ runtimeVersion: '0.3.2', assets: [{
-        platform: os_, arch: cpu, fileName: 'runtime.tar.gz', url: `${base}/runtime.tar.gz`,
-        sha256: createHash('sha256').update(archive).digest('hex'), entrypoint: 'bin/voice-input-worker', backendKind: 'mlx',
-        model: { id: 'whisper-small-mlx', sourceRepo: 'mlx-community/whisper-small-mlx' },
-      }] }))
-    } else if (request.url === '/runtime.tar.gz') response.end(archive)
-    else { response.statusCode = 404; response.end() }
-  })
-  await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve))
-  base = `http://127.0.0.1:${server.address().port}`
-  process.env.AUTOBYTEUS_VOICE_INPUT_MANIFEST_URL = `${base}/manifest.json`
+const archive = packTarGz([{ name: 'bin/voice-input-worker', data: Buffer.from(launcher) }])
+const sha = createHash('sha256').update(archive).digest('hex')
+const api = http.createServer(async (req, res) => {
+  if (req.url === '/manifest') return res.end(JSON.stringify({runtimeVersion:'0.4.0', assets:[{
+    platform:'darwin', arch:'arm64', entrypoint:'bin/voice-input-worker', backendKind:'mlx',
+    model:{id:'sample',sourceRepo:'test/sample'}, url:base+'/archive', sha256:checksum,
+  }]}))
+  if (req.url === '/archive') return res.end(archive)
+  const buffers = []
+  for await (const chunk of req) buffers.push(chunk)
+  calls.push({url:req.url, auth:req.headers.authorization, data:Buffer.concat(buffers)})
+  if (req.url.startsWith('/slow')) return
+  const models = req.url.endsWith('/models')
+  res.writeHead(models ? checkCode : code)
+  res.end(JSON.stringify(models ? {} : reply))
 })
-after(() => { server.close(); delete process.env.AUTOBYTEUS_VOICE_INPUT_MANIFEST_URL })
-beforeEach(async () => {
-  root = await fs.mkdtemp(path.join(os.tmpdir(), 'voice-input-test-'))
-  workerLog = path.join(root, 'worker.log')
-  process.env.FAKE_WORKER_LOG = workerLog
-  delete process.env.FAKE_WORKER_FAIL
-  await fs.mkdir(ctxOf().dir, { recursive: true })
-  part = await load()
-})
-
-test('install downloads and checks the runtime, prepares the model, and reports progress without a percent', async () => {
-  const progress = []
-  await part.install(ctxOf([], progress))
-  assert.deepEqual(progress, [{ message: 'Preparing the speech model (downloads about 2 GB once; this can take a few minutes)', percent: null }])
-  const installation = JSON.parse(await fs.readFile(path.join(ctxOf().dir, 'installation.json'), 'utf8'))
-  assert.deepEqual(installation, { runtimeVersion: '0.3.2', backendKind: 'mlx', entrypoint: 'bin/voice-input-worker', modelId: 'whisper-small-mlx' })
-  await fs.access(path.join(ctxOf().dir, 'models', 'whisper-small-mlx'))
-  await assert.rejects(fs.access(path.join(ctxOf().dir, 'downloads')))
-  assert.deepEqual(await calls(), ['prepare'])
-  assert.deepEqual(await part.status(ctxOf()), { ready: true, message: 'Ready.' })
-
-  // An update with the same runtime keeps runtime, model and language: nothing is downloaded again.
-  const again = []
-  await (await load()).install(ctxOf([], again))
-  assert.deepEqual(again, [{ message: 'Keeping your voice runtime, speech model and language', percent: null }])
-  assert.deepEqual(await calls(), ['prepare'])
-})
-
-test('start warms the worker: Getting ready while it loads, Ready after; transcribe uses the warm worker', async () => {
-  await part.install(ctxOf())
-  const starting = part.start(ctxOf())
-  assert.deepEqual(await part.status(ctxOf()), { ready: true, message: 'Getting ready: the speech model is loading (about 30 seconds).' })
-  await starting
-  assert.deepEqual(await part.status(ctxOf()), { ready: true, message: 'Ready.' })
-  await part.actions.setLanguage(ctxOf(), { json: { language: 'en' }, bytes: null })
-  const output = await part.actions.transcribe(ctxOf(), { json: null, bytes: new Uint8Array(1234) })
-  assert.deepEqual(output, { text: 'heard 1234 bytes (en)', noSpeech: false, detectedLanguage: 'en' })
-  assert.deepEqual(await calls(), ['prepare', 'serve'])
-  assert.deepEqual(await fs.readdir(path.join(ctxOf().dir, 'temp')), [])
-  await part.stop(ctxOf())
-  // After a stop, a dictation starts the worker again.
-  await part.actions.transcribe(ctxOf(), { json: null, bytes: new Uint8Array(10) })
-  assert.deepEqual(await calls(), ['prepare', 'serve', 'serve'])
-  await part.stop(ctxOf())
-})
-
-test('a failed start rejects with the worker reason and reports not ready (the microphone button hides)', async () => {
-  await part.install(ctxOf())
-  process.env.FAKE_WORKER_FAIL = '1'
-  await assert.rejects(part.start(ctxOf()), /could not start the mlx backend: FileNotFoundError: ffmpeg/)
-  assert.deepEqual(await part.status(ctxOf()), { ready: false, message: 'Voice Input worker could not start the mlx backend: FileNotFoundError: ffmpeg' })
-  delete process.env.FAKE_WORKER_FAIL
-  await part.start(ctxOf())
-  assert.deepEqual(await part.status(ctxOf()), { ready: true, message: 'Ready.' })
-  await part.stop(ctxOf())
-})
-
-test('settings: language is validated and kept in ctx.dir; getSettings gives the folder', async () => {
-  await part.install(ctxOf())
-  assert.deepEqual(await part.actions.getSettings(ctxOf(), { json: null, bytes: null }), { language: 'auto', runtimeVersion: '0.3.2', model: 'whisper-small-mlx', folder: ctxOf().dir })
-  await assert.rejects(part.actions.setLanguage(ctxOf(), { json: { language: 'de' }, bytes: null }), /auto, en or zh/)
-  assert.deepEqual(await part.actions.setLanguage(ctxOf(), { json: { language: 'zh' }, bytes: null }), { language: 'zh' })
-  assert.equal((await part.actions.getSettings(ctxOf(), { json: null, bytes: null })).language, 'zh')
-})
-
-test('without its runtime it is not ready and says so; transcribe needs bytes', async () => {
-  assert.deepEqual(await part.status(ctxOf()), { ready: false, message: 'The voice runtime or speech model is missing. Remove Voice Input and install it again.' })
-  await assert.rejects(part.actions.transcribe(ctxOf(), { json: null, bytes: null }), /needs the WAV recording/)
-})
-
-test('refuses a runtime archive that does not match its checksum', async () => {
-  const original = process.env.AUTOBYTEUS_VOICE_INPUT_MANIFEST_URL
-  const bad = http.createServer((request, response) => {
-    if (request.url === '/manifest.json') {
-      response.end(JSON.stringify({ runtimeVersion: '0.3.2', assets: [{ platform: os_, arch: cpu, fileName: 'r.tar.gz', url: `${base}/runtime.tar.gz`, sha256: '0'.repeat(64), entrypoint: 'bin/voice-input-worker', backendKind: 'mlx', model: { id: 'm', sourceRepo: 'x' } }] }))
-    } else { response.statusCode = 404; response.end() }
-  })
-  await new Promise((resolve) => bad.listen(0, '127.0.0.1', resolve))
-  process.env.AUTOBYTEUS_VOICE_INPUT_MANIFEST_URL = `http://127.0.0.1:${bad.address().port}/manifest.json`
-  try {
-    await assert.rejects(part.install(ctxOf()), /does not match its checksum/)
-  } finally {
-    process.env.AUTOBYTEUS_VOICE_INPUT_MANIFEST_URL = original
-    bad.close()
+let part, ctx, base, calls, checksum, checkCode, code, reply, logs, serial = 0
+const json = file => fs.readFile(path.join(ctx.dir, file), 'utf8').then(JSON.parse)
+const put = (file, value) => fs.writeFile(path.join(ctx.dir, file), JSON.stringify(value))
+const events = () => fs.readFile(process.env.TEST_EVENTS, 'utf8').catch(() => '')
+const act = (name, json) => part.actions[name](ctx, { json })
+const view = () => act('getSettings')
+const builtIn = () => act('setProvider', { kind:'built-in' })
+const endpoint = (url = base, extra = {}) => act('setProvider', { kind:'endpoint', url, ...extra })
+const send = (bytes = wav()) => part.actions.transcribe(ctx, { bytes })
+async function until(condition) {
+  const end = Date.now() + 6000
+  while (!(await condition())) {
+    if (Date.now() > end) assert.fail(JSON.stringify(await view()))
+    await delay(15)
   }
+}
+const reach = reason => until(async () => (await view()).status.reason.code === reason)
+
+function wav(rate = 16000, frames = 8000) {
+  const data = Buffer.alloc(44 + 2 * frames)
+  data.write('RIFF'); data.writeUInt32LE(data.length - 8, 4); data.write('WAVEfmt ', 8)
+  data.writeUInt32LE(16, 16); data.writeUInt16LE(1, 20); data.writeUInt16LE(1, 22)
+  data.writeUInt32LE(rate, 24); data.writeUInt32LE(rate * 2, 28); data.writeUInt16LE(2, 32)
+  data.writeUInt16LE(16, 34); data.write('data', 36); data.writeUInt32LE(2 * frames, 40)
+  data.writeInt16LE(300, 44)
+  return data
+}
+before(async () => {
+  await new Promise(resolve => api.listen(0, '127.0.0.1', resolve))
+  base = 'http://127.0.0.1:' + api.address().port
+  process.env.AUTOBYTEUS_VOICE_INPUT_MANIFEST_URL = base + '/manifest'
+})
+after(() => { api.close(); api.closeAllConnections(); delete process.env.AUTOBYTEUS_VOICE_INPUT_MANIFEST_URL })
+beforeEach(async () => {
+  part = (await import('../voice-input/server/index.mjs?n=' + ++serial)).default
+  calls = []; logs = []; checksum = sha; code = checkCode = 200; reply = {text:' hi '}
+  ctx = {dir:await fs.mkdtemp(path.join(os.tmpdir(),'speech-')), platform:'darwin-arm64', log:x => logs.push(x), progress() {}}
+  process.env.TEST_EVENTS = path.join(ctx.dir, 'events')
+  await part.start(ctx)
+})
+afterEach(async () => {
+  await part.stop(ctx)
+  await fs.rm(ctx.dir, {recursive:true,force:true})
+  for (const k of ['TEST_PAUSE','TEST_CRASH','TEST_FAIL','TEST_EVENTS']) delete process.env[k]
+})
+
+test('fresh install is empty; no-build node can use another server', async () => {
+  await part.install(ctx)
+  assert.deepEqual(await fs.readdir(ctx.dir), [])
+  await reach('none-chosen')
+  ctx.platform='linux-arm64'
+  await part.start(ctx)
+  await reach('enter-server')
+  await assert.rejects(builtIn(), /no build/)
+  await assert.rejects(act('setLanguage',{language:'de'}), /language/)
+  await assert.rejects(send(null), /WAV/)
+  assert.equal((await endpoint()).status.reason.code, 'checking')
+  await reach('ready-server')
+  assert.equal((await view()).builtIn.available, false)
+})
+
+test('URL and secret boundary, owner readback and save across origins', async () => {
+  await assert.rejects(endpoint('http://8.8.8.8'), /private network/)
+  await assert.rejects(endpoint('file:///test'), /Enter an address/)
+  const v = await endpoint(' '+base+'/v1/ ', {apiKey:'sample-credential'})
+  assert.equal(v.provider.url,base)
+  assert.equal(v.provider.hasApiKey,true)
+  assert.ok(!JSON.stringify(v).includes('sample-credential'))
+  await reach('ready-server')
+  assert.equal(calls[0].auth,'Bearer sample-credential')
+  if (process.platform !== 'win32') assert.equal((await fs.stat(path.join(ctx.dir,'settings.json'))).mode & 0o777,0o600)
+  await endpoint(base+'/same')
+  assert.equal((await act('revealApiKey')).apiKey,'sample-credential')
+  await endpoint(base.replace('127.0.0.1','localhost'))
+  assert.equal((await json('settings.json')).provider.apiKey,null)
+  await endpoint(base,{apiKey:'sample-credential'})
+  await endpoint(base,{apiKey:null})
+  assert.equal((await view()).provider.hasApiKey,false)
+  assert.ok(!logs.join('').includes('sample-credential'))
+})
+
+test('same endpoint check, 404, refusal and stale checks', async () => {
+  await endpoint(base+'/slow')
+  await until(() => calls.length)
+  checkCode=401
+  await endpoint()
+  await reach('key-refused')
+  checkCode=404
+  await endpoint()
+  await reach('ready-server')
+  checkCode=500
+  await endpoint()
+  await reach('server-answered')
+  assert.equal((await view()).status.reason.httpStatus,500)
+  await endpoint(base+'/slow')
+  await reach('unreachable')
+  assert.equal((await part.status(ctx)).ready,false)
+  assert.equal((await view()).provider.url,base+'/slow')
+})
+
+test('multipart 16/48 kHz, model, language, silence and failures', async () => {
+  await endpoint(base,{model:'fixture',apiKey:'test-value'})
+  await reach('ready-server')
+  assert.deepEqual(await send(), {text:'hi',detectedLanguage:null,noSpeech:false})
+  assert.equal(calls.at(-1).data.includes('name="language"'),false)
+  await act('setLanguage',{language:'zh'})
+  reply={text:' ',language:'zh'}
+  assert.equal((await send(wav(48000,24000))).noSpeech,true)
+  const {data,auth} = calls.at(-1)
+  assert.equal(auth,'Bearer test-value')
+  for (const field of ['zh','fixture','json']) assert.ok(data.includes('\r\n\r\n'+field+'\r\n'))
+  const start = data.indexOf('RIFF')
+  assert.equal(data.readUInt32LE(start+24),16000)
+  assert.equal(data.readUInt32LE(start+40),16000)
+  assert.equal(data.readInt16LE(start+44),100)
+  const count = calls.length
+  await assert.rejects(send(wav(16000,13107200)), /too long/)
+  assert.equal(calls.length,count)
+  reply={error:{message:'Unknown model'}}
+  for (const [status, message] of [[400,/Unknown model/],[413,/too long/],[429,/busy/],[503,/busy/],[403,/refused/]]) {
+    code=status
+    if (code===403) checkCode=403
+    await assert.rejects(send(),message)
+  }
+  await reach('key-refused')
+  assert.equal((await json('settings.json')).provider.model,'fixture')
+})
+
+test('built-in: download only on choice; Try again is inert during preparation, start and listening', async () => {
+  assert.equal((await builtIn()).status.reason.code,'preparing')
+  await builtIn()
+  await reach('loading')
+  assert.equal((await part.status(ctx)).ready,true)
+  await builtIn()
+  assert.equal((await send()).text,'heard')
+  await builtIn()
+  assert.equal(await events(),'prepare\nstart\nup\n')
+  await endpoint()
+  await reach('ready-server')
+  assert.equal((await view()).builtIn.prepared.modelId,'sample')
+  await builtIn()
+  await reach('ready-here')
+  assert.equal(await events(),'prepare\nstart\nup\nstart\nup\n')
+})
+
+test('checksum and startup failures can be retried', async () => {
+  checksum='wrong'
+  await builtIn()
+  await reach('prepare-failed')
+  checksum=sha
+  process.env.TEST_FAIL='yes'
+  await builtIn()
+  await reach('start-failed')
+  delete process.env.TEST_FAIL
+  await builtIn()
+  await reach('ready-here')
+})
+
+test('sharing saves actual port, new key keeps port, switching off forgets both', async () => {
+  await builtIn()
+  await reach('ready-here')
+  await act('setSharing',{on:true})
+  await reach('ready-here')
+  const {port,apiKey} = (await json('settings.json')).provider.sharing
+  assert.ok(port > 0 && apiKey.length >= 40)
+  assert.equal((await send()).text,'heard')
+  assert.ok(!JSON.stringify(await view()).includes(apiKey))
+  await act('newApiKey')
+  await reach('ready-here')
+  const next = (await json('settings.json')).provider.sharing
+  assert.equal(next.port,port)
+  assert.notEqual(next.apiKey,apiKey)
+  assert.equal((await fetch('http://127.0.0.1:'+port, {headers:{Authorization:'Bearer '+apiKey}})).status,401)
+  await act('setSharing',{on:false})
+  await reach('ready-here')
+  assert.equal((await json('settings.json')).provider.sharing,null)
+  await assert.rejects(act('newApiKey'), /off/)
+})
+
+test('unexpected end after Try again restarts just once; retry revives a stopped server', async () => {
+  process.env.TEST_CRASH='yes'
+  await builtIn()
+  await reach('ready-here')
+  await builtIn()
+  await reach('server-stopped')
+  await assert.rejects(send(), /Model crashed/)
+  assert.equal(await events(),'prepare\nstart\nup\nstart\nup\n')
+  delete process.env.TEST_CRASH
+  await builtIn()
+  await reach('ready-here')
+})
+
+for (const operation of ['Off','Remove','Update','endpoint']) {
+  test(operation+' during waiting-for-lock drains preparation before reuse', async () => {
+    process.env.TEST_PAUSE='yes'
+    await builtIn()
+    await until(async () => (await events()).includes('prepare'))
+    const then=Date.now()
+    if (operation === 'endpoint') {
+      await endpoint()
+      await reach('ready-server')
+    } else {
+      await part.stop(ctx)
+      if (operation === 'Remove') await fs.rm(ctx.dir,{recursive:true})
+      if (operation === 'Update') await part.install(ctx)
+    }
+    assert.ok(Date.now()-then<4500)
+    await assert.rejects(json('installation.json'), /ENOENT/)
+  })
+}
+
+test('Update keeps language, environment and model even across interrupted overlay', async () => {
+  await part.stop(ctx)
+  await put('settings.json',{language:'zh'})
+  await put('installation.json',{runtimeVersion:'0.3.2',modelId:'sample'})
+  for (const file of ['runtime/.venv/.bootstrap-complete','models/sample/weights','downloads/old','temp/old']) {
+    await fs.mkdir(path.dirname(path.join(ctx.dir,file)),{recursive:true})
+    await fs.writeFile(path.join(ctx.dir,file),'keep')
+  }
+  checksum='wrong'
+  await assert.rejects(part.install(ctx),/checksum/)
+  assert.deepEqual(await json('settings.json'),{language:'zh'})
+  checksum=sha
+  await part.install(ctx)
+  assert.deepEqual(await json('settings.json'),{language:'zh',provider:{kind:'built-in',sharing:null}})
+  assert.equal((await json('installation.json')).runtimeVersion,'0.4.0')
+  await fs.access(path.join(ctx.dir,'runtime/.venv/.bootstrap-complete'))
+  await fs.access(path.join(ctx.dir,'models/sample/weights'))
+  await assert.rejects(fs.access(path.join(ctx.dir,'temp')), /ENOENT/)
+  assert.equal(await events(),'')
+  await part.start(ctx)
+  await reach('ready-here')
+})
+
+test('one stale status refresh, no secrets from a reflected key', async t => {
+  await endpoint(base, { apiKey: 'fixture-secret' })
+  await reach('ready-server')
+  const later = Date.now() + 31000
+  t.mock.method(Date, 'now', () => later)
+  checkCode = 403
+  const states = await Promise.all([part.status(ctx), part.status(ctx), view()])
+  assert.equal(calls.length, 2)
+  assert.deepEqual(states.slice(0, 2), Array(2).fill({ ready: false, message: 'The transcription server refused the key.' }))
+  assert.equal(states[2].status.reason.code, 'key-refused')
+  code = 400
+  reply = { error: { message: 'Invalid key: fixture-secret' } }
+  await assert.rejects(send(), /failed \(HTTP 400\)/)
+  code = 200
+  reply = { text: 'Unexpected header: Bearer fixture-secret' }
+  await assert.rejects(send(), /Invalid transcription server reply/)
+  reply = { text: 'hi', language: 'fixture-secret' }
+  await assert.rejects(send(), /Invalid transcription server reply/)
+})
+
+test('port taken: the saved address can be turned off and a new one used', async () => {
+  await builtIn()
+  await reach('ready-here')
+  await act('setSharing', { on: true })
+  await reach('ready-here')
+  await part.stop(ctx)
+  const saved = await json('settings.json')
+  saved.provider.sharing.port = api.address().port
+  await put('settings.json', saved)
+  await part.start(ctx)
+  await reach('port-in-use')
+  assert.equal((await view()).status.reason.port, api.address().port)
+  await act('setSharing', { on: false })
+  await reach('ready-here')
+  assert.equal((await send()).text, 'heard')
+})
+
+test('stop aborts start before listening; no stale late start after a provider change', async () => {
+  await builtIn()
+  await reach('loading')
+  const started = Date.now()
+  await part.stop(ctx)
+  assert.ok(Date.now() - started < 4500)
+  await part.start(ctx)
+  await endpoint()
+  await reach('ready-server')
+  assert.doesNotMatch(await events(), /up/)
 })

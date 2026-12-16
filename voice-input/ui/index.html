@@ -7,126 +7,192 @@
 <style>
 *{box-sizing:border-box}
 html,body{margin:0;background:transparent}
-body{font:14px/1.5 ui-sans-serif,system-ui,-apple-system,"Segoe UI",Roboto,"Helvetica Neue",Arial,"Noto Sans",sans-serif;color:#111827;-webkit-font-smoothing:antialiased}
-h3{margin:0;font-size:14px;line-height:20px;font-weight:600;color:#111827}
+body{font:14px/1.5 ui-sans-serif,system-ui,-apple-system,"Segoe UI",Roboto,"Helvetica Neue",Arial,"Noto Sans",sans-serif;color:#111827;padding:2px;-webkit-font-smoothing:antialiased;overflow-wrap:anywhere}
+[hidden]{display:none!important}
 p{margin:0}
-.stack{display:flex;flex-direction:column;gap:20px}
-.field{display:flex;flex-direction:column;gap:6px}
+.page{display:flex;flex-direction:column;gap:20px;max-width:640px}
+.stack{display:flex;flex-direction:column;gap:14px}
+.field{display:flex;flex-direction:column;gap:6px;align-items:stretch}
+.field>.link{align-self:flex-start}
 .label{font-size:14px;font-weight:500;color:#374151}
 .hint{font-size:12px;line-height:16px;color:#6b7280}
-.muted{color:#6b7280}
-select,input,textarea{font:inherit;font-size:14px;color:#111827;background:#fff;border:1px solid #d1d5db;border-radius:6px;padding:8px 12px}
-select{padding-right:32px}
-textarea{resize:none;width:100%}
+.error{font-size:13px;line-height:18px;color:#b91c1c}
+.ok{font-size:12px;color:#047857}
+.warn{font-size:13px;line-height:18px;color:#92400e}
 .mono{font-family:ui-monospace,SFMono-Regular,Menlo,Monaco,Consolas,"Liberation Mono",monospace;font-size:12px;line-height:18px}
-select:focus,input:focus,textarea:focus,button:focus-visible,a:focus-visible{outline:2px solid #3b82f6;outline-offset:1px}
+select,input{font:inherit;font-size:14px;color:#111827;background:#fff;border:1px solid #d1d5db;border-radius:6px;padding:7px 12px;width:100%;min-width:0}
+input::placeholder{color:#9ca3af}
+input[aria-invalid="true"]{border-color:#dc2626}
+select{padding-right:32px}
+select:focus,input:focus,button:focus-visible{outline:2px solid #3b82f6;outline-offset:1px}
 select:disabled{background:#f9fafb;color:#6b7280}
-button{font:inherit;font-size:14px;font-weight:500;border-radius:6px;padding:8px 16px;cursor:pointer;border:1px solid transparent;transition:background-color .15s}
-button:disabled{cursor:not-allowed;opacity:.6}
+button{font:inherit;font-size:14px;font-weight:500;border-radius:6px;padding:7px 14px;cursor:pointer;border:1px solid transparent;transition:background-color .15s;flex-shrink:0}
+button:disabled{cursor:default;opacity:.6}
 .primary{background:#2563eb;color:#fff}
 .primary:hover:not(:disabled){background:#1d4ed8}
 .secondary{background:#fff;color:#374151;border-color:#d1d5db}
 .secondary:hover:not(:disabled){background:#f9fafb}
-.link{background:none;border:0;padding:0;color:#1d4ed8;font-size:14px;font-weight:500}
-.link:hover{color:#1e40af;text-decoration:underline}
+.danger{background:#dc2626;color:#fff}
+.danger:hover:not(:disabled){background:#b91c1c}
+.link{background:none;border:0;border-radius:3px;padding:2px 0;color:#1d4ed8;font-size:13px;line-height:18px}
+.link:hover:not(:disabled){color:#1e40af;text-decoration:underline}
 .row{display:flex;flex-wrap:wrap;align-items:center;gap:8px}
-.error{font-size:14px;color:#b91c1c}
-.ok{font-size:12px;color:#047857}
-.spin{display:inline-block;width:14px;height:14px;border-radius:50%;border:2px solid #bfdbfe;border-top-color:#1d4ed8;animation:spin 1s linear infinite;vertical-align:-2px}
-@keyframes spin{to{transform:rotate(360deg)}}
-@media (prefers-reduced-motion: reduce){.spin{animation:none;border-top-color:#bfdbfe;border-right-color:#1d4ed8}}
-.divider{height:1px;background:#e5e7eb;border:0;margin:0}
+.links{display:flex;flex-wrap:wrap;align-items:center;column-gap:14px;row-gap:4px}
 
-.facts{display:grid;grid-template-columns:max-content 1fr;column-gap:24px;row-gap:4px;margin:8px 0 0;font-size:14px}
-.facts dt{color:#6b7280}
-.facts dd{margin:0;color:#111827}
-.lang{display:flex;align-items:center;gap:12px}
-.lang select{width:240px}
+/* status: one line when ready, a box while something runs or needs the owner */
+.status{display:flex;align-items:flex-start;gap:10px}
+.status .mark{flex-shrink:0;margin-top:6px;width:8px;height:8px;border-radius:50%}
+.status .body{flex:1;min-width:0;display:flex;flex-direction:column;gap:6px}
+.status.ready .mark{background:#22c55e}
+.status.ready p{color:#374151}
+.status.busy,.status.bad{border:1px solid;border-radius:8px;padding:10px 12px}
+.status.busy{background:#eff6ff;border-color:#bfdbfe;color:#1e3a8a}
+.status.bad{background:#fffbeb;border-color:#fde68a;color:#78350f}
+.status.bad .mark{background:#f59e0b}
+.status.busy .mark{width:14px;height:14px;margin-top:3px;border:2px solid #bfdbfe;border-top-color:#1d4ed8;animation:spin 1s linear infinite}
+.status .hint{color:inherit;opacity:.85}
+.status .retry{align-self:flex-start;margin-top:2px;padding:5px 12px;font-size:13px}
+@keyframes spin{to{transform:rotate(360deg)}}
+.bar{height:6px;border-radius:999px;background:#dbeafe;overflow:hidden}
+.bar i{display:block;height:100%;width:33%;border-radius:999px;background:#2563eb;animation:slide 1.4s ease-in-out infinite}
+@keyframes slide{0%{transform:translateX(-100%)}100%{transform:translateX(300%)}}
+@media (prefers-reduced-motion: reduce){.status.busy .mark{animation:none;border-top-color:#bfdbfe;border-right-color:#1d4ed8}.bar i{animation:none;width:100%;opacity:.35}}
+
+/* the provider, then only its own settings; both selects are the same size */
+.field select{width:240px;max-width:100%;align-self:flex-start}
+
+#about{margin-top:-8px}
+.sharing{display:flex;flex-direction:column;gap:10px}
+.switch-row{display:flex;align-items:center;justify-content:space-between;gap:12px}
+.switch{position:relative;width:44px;height:24px;border:0;border-radius:999px;padding:0;background:#cbd5e1}
+.switch[aria-checked="true"]{background:#2563eb}
+.switch span{position:absolute;top:2px;left:2px;width:20px;height:20px;border-radius:50%;background:#fff;box-shadow:0 1px 2px rgb(0 0 0/.2);transition:transform .15s}
+.switch[aria-checked="true"] span{transform:translateX(20px)}
+.addresses{list-style:none;margin:0;padding:0;display:flex;flex-direction:column;gap:2px}
+.addresses li{display:flex;flex-wrap:wrap;align-items:center;column-gap:12px}
+.secret{min-width:0;word-break:break-all;color:#111827}
+.confirm{border:1px solid #fde68a;background:#fffbeb;border-radius:8px;padding:10px 12px;display:flex;flex-direction:column;gap:8px;color:#78350f}
+.confirm strong{font-size:14px}
+.confirm p{font-size:13px;line-height:18px}
+.confirm button{padding:5px 12px;font-size:13px}
+
+.language{display:flex;flex-direction:column;gap:6px;border-top:1px solid #e5e7eb;padding-top:20px}
+.language .row select{width:240px;max-width:100%}
 </style>
 </head>
 <body>
-<div class="stack">
-  <div class="field">
-    <label class="label" for="lang">Language</label>
-    <div class="lang">
-      <select id="lang" disabled>
-        <option value="auto">Auto (English or Chinese)</option>
-        <option value="en">English</option>
-        <option value="zh">Chinese</option>
-      </select>
-      <span id="saved" class="hint" aria-live="polite"></span>
+<div class="page">
+  <p id="note" class="hint" data-i18n="loading">Loading…</p>
+
+  <div id="main" class="page" hidden>
+    <div id="status" class="status" role="status" aria-live="polite">
+      <span class="mark" aria-hidden="true"></span>
+      <div class="body">
+        <p><strong id="status-word"></strong> · <span id="status-message"></span></p>
+        <div id="status-bar" class="bar" role="progressbar" data-i18n-aria="downloading"><i></i></div>
+        <p id="status-hint" class="hint" data-i18n="portHint"></p>
+        <p id="status-error" class="error" role="alert" hidden></p>
+        <button type="button" id="retry" class="secondary retry"></button>
+      </div>
     </div>
-    <p class="hint">Auto recognizes English and Chinese in each recording. Choose one language if Auto often guesses wrong.</p>
-  </div>
-  <div>
-    <h3>Installed</h3>
-    <dl class="facts" id="facts"><dt>Voice runtime</dt><dd>…</dd></dl>
+
+    <div class="stack">
+      <div class="field">
+        <label class="label" for="provider" data-i18n="provider">Transcription provider</label>
+        <select id="provider">
+          <option id="provider-none" value="" data-i18n="choose" disabled>Choose…</option>
+          <option id="provider-built-in" value="built-in">Built-in</option>
+          <option value="endpoint" data-i18n="otherServer">Other server</option>
+        </select>
+        <p class="hint" id="no-build" data-i18n="noBuild">Built-in needs macOS, Linux x86-64 or Windows x64.</p>
+      </div>
+
+      <div class="stack" id="built-in" hidden>
+        <p class="hint" id="about"></p>
+        <p class="warn" id="forgets" data-i18n="forgets">The server’s address and key are not kept.</p>
+        <div class="row" id="built-in-actions"><button type="button" class="primary" id="use-built-in"></button></div>
+        <p class="error" id="built-in-error" role="alert" hidden></p>
+        <div class="sharing" id="sharing">
+          <div class="switch-row">
+            <span class="label" id="share-label" data-i18n="share">Let other computers use it</span>
+            <button type="button" role="switch" class="switch" id="share-switch" aria-checked="false" aria-labelledby="share-label"><span></span></button>
+          </div>
+          <div class="confirm" id="off-confirm" role="alertdialog" aria-labelledby="off-title" aria-describedby="off-text" hidden>
+            <strong id="off-title" data-i18n="offTitle">Stop allowing other computers?</strong>
+            <p id="off-text" data-i18n="offText">They can no longer transcribe here. Turning this on again makes a new address and key.</p>
+            <div class="row"><button type="button" class="danger" id="off-yes" data-i18n="turnOff">Turn off</button><button type="button" class="secondary" id="off-no" data-i18n="cancel">Cancel</button></div>
+          </div>
+          <div id="share-on" class="stack">
+            <p class="hint" id="restarting" data-i18n="restarting">Restarting the server…</p>
+            <div class="field" id="address-field">
+              <span class="label" data-i18n="addresses">Addresses</span>
+              <ul class="addresses" id="addresses"></ul>
+              <p class="hint" id="no-address" data-i18n="noAddress">No network address right now.</p>
+            </div>
+            <div class="field">
+              <span class="label" data-i18n="key">Key</span>
+              <div class="links">
+                <span class="mono secret" id="share-key">••••••••</span>
+                <button type="button" class="link" id="share-show">Show</button>
+                <button type="button" class="link" id="share-copy">Copy</button>
+                <button type="button" class="link" id="share-new" data-i18n="newKey">New key</button>
+              </div>
+            </div>
+            <div class="confirm" id="key-confirm" role="alertdialog" aria-labelledby="key-title" aria-describedby="key-text" hidden>
+              <strong id="key-title" data-i18n="newKeyTitle">Make a new key?</strong>
+              <p id="key-text" data-i18n="newKeyText">The current key stops working. Every other computer must enter the new one.</p>
+              <div class="row"><button type="button" class="primary" id="key-yes" data-i18n="makeKey">Make new key</button><button type="button" class="secondary" id="key-no" data-i18n="cancel">Cancel</button></div>
+            </div>
+            <p class="hint" data-i18n="otherHelp">Other computers choose “Other server” and enter an address and the key. Anyone with both can use it while Voice Input is on.</p>
+          </div>
+          <p class="error" id="share-error" role="alert" hidden></p>
+        </div>
+      </div>
+
+      <div class="stack" id="server" hidden>
+        <div class="field">
+          <label class="label" for="url" data-i18n="address">Server address</label>
+          <input id="url" type="url" autocomplete="off" spellcheck="false" autocapitalize="off" placeholder="https://api.openai.com" aria-describedby="url-error">
+          <p class="error" id="url-error" role="alert" hidden></p>
+        </div>
+        <div class="field">
+          <label class="label" for="key" id="key-label">Key</label>
+          <div class="links" id="key-saved">
+            <span class="mono secret" id="server-key">••••••••</span>
+            <button type="button" class="link" id="server-show">Show</button>
+            <button type="button" class="link" id="server-change" data-i18n="change">Change</button>
+            <button type="button" class="link" id="server-remove" data-i18n="remove">Remove</button>
+          </div>
+          <input id="key" type="password" autocomplete="new-password" spellcheck="false" autocapitalize="off">
+          <p class="hint" id="key-other" role="status"></p>
+          <button type="button" class="link" id="server-keep" data-i18n="keep">Keep the saved key</button>
+          <div class="links" id="key-removed"><span class="hint" data-i18n="removed">The saved key is removed when you save.</span><button type="button" class="link" id="server-undo" data-i18n="undo">Undo</button></div>
+        </div>
+        <div class="field">
+          <label class="label" for="model" data-i18n="modelLabel">Model (if needed)</label>
+          <input id="model" autocomplete="off" spellcheck="false" autocapitalize="off" placeholder="e.g. gpt-4o-mini-transcribe" data-i18n-placeholder="modelPlaceholder">
+        </div>
+        <p class="warn" id="shared-warning" data-i18n="sharedWarning">Other computers will lose access. Sharing again makes a new address and key.</p>
+        <div class="row" id="server-actions">
+          <button type="button" class="primary" id="server-save" data-i18n="save">Save</button>
+          <button type="button" class="secondary" id="server-cancel" data-i18n="cancel">Cancel</button>
+        </div>
+      </div>
+    </div>
+
+    <div class="language">
+      <label class="label" for="lang" data-i18n="language">Language</label>
+      <div class="row">
+        <select id="lang">
+          <option value="auto" data-i18n="auto">Auto (English or Chinese)</option>
+          <option value="en" data-i18n="english">English</option>
+          <option value="zh" data-i18n="chinese">Chinese</option>
+        </select>
+        <span id="saved" class="hint" aria-live="polite"></span>
+      </div>
+    </div>
   </div>
 </div>
-<script>
-// Voice Input's page (AutoByteus extension contract §5): it talks to Voice Input's own actions only through the
-// message bridge; AutoByteus sends the app's language once when the page loads.
-
-let seq = 0; const pending = {};
-function call(name, input) {
-  return new Promise((resolve, reject) => {
-    const id = String(++seq); pending[id] = { resolve, reject };
-    parent.postMessage({ id, call: name, input: input ?? null }, '*');
-  });
-}
-addEventListener('message', (event) => {
-  if (event.source !== parent) return;
-  const m = event.data || {}; const p = pending[m.id]; if (!p) return; delete pending[m.id];
-  m.ok ? p.resolve(m.output) : p.reject(new Error(m.error || 'The extension did not answer.'));
-});
-// The page tells its frame how tall it is (contract §5): no id, no reply.
-const tellHeight = () => parent.postMessage({ resize: { height: Math.ceil(document.documentElement.getBoundingClientRect().height) } }, '*');
-new ResizeObserver(tellHeight).observe(document.documentElement);
-const esc = (s) => String(s ?? '').replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
-// The app's language, sent once by AutoByteus when the page loads (contract §5): the page shows its own texts in it.
-let LOCALE = 'en'; let ZH = {}; let ZH_PATTERNS = [];
-const tr = (text) => {
-  const key = text.trim(); if (!key) return null;
-  if (ZH[key]) return text.replace(key, ZH[key]);
-  for (const [re, to] of ZH_PATTERNS) if (re.test(key)) return text.replace(key, key.replace(re, to));
-  return null;
-};
-function localize(el) {
-  if (LOCALE !== 'zh-CN') return;
-  const walk = document.createTreeWalker(el, NodeFilter.SHOW_TEXT); const nodes = []; while (walk.nextNode()) nodes.push(walk.currentNode);
-  for (const n of nodes) { const v = tr(n.nodeValue); if (v !== null) n.nodeValue = v; }
-  el.querySelectorAll('[placeholder],[aria-label],[alt],[title]').forEach((e) => { for (const a of ['aria-label', 'alt', 'title']) { const v = e.getAttribute(a) && tr(e.getAttribute(a)); if (v) e.setAttribute(a, v); } });
-}
-new MutationObserver(() => localize(document.body)).observe(document.documentElement, { childList: true, subtree: true, characterData: true });
-addEventListener('message', (event) => {
-  if (event.source !== parent || !event.data || typeof event.data.locale !== 'string') return;
-  LOCALE = event.data.locale; document.documentElement.lang = LOCALE; localize(document.body);
-});
-
-ZH = { 'Language': '语言', 'Auto (English or Chinese)': '自动（英文或中文）', 'English': '英文', 'Chinese': '中文',
-  'Auto recognizes English and Chinese in each recording. Choose one language if Auto often guesses wrong.': '自动会在每段录音中识别英文和中文。如果自动经常识别错误，请选择一种语言。',
-  'Installed': '已安装', 'Voice runtime': '语音运行时', 'Speech model': '语音模型', 'Folder': '文件夹',
-  'Saving…': '正在保存…', 'Saved': '已保存', 'Copy': '复制', 'Copied': '已复制', 'Press ⌘C to copy': '按 ⌘C 复制', 'Copy the folder path': '复制文件夹路径' };
-const lang = document.getElementById('lang'); const saved = document.getElementById('saved'); const facts = document.getElementById('facts');
-call('getSettings').then((s) => {
-  lang.value = s.language; lang.disabled = false;
-  // The folder with Copy (no Open folder: the contract has no folder action; DEC-015).
-  facts.innerHTML = [['Voice runtime', esc(s.runtimeVersion)], ['Speech model', esc(s.model)],
-    ['Folder', '<span class="mono" id="folder">' + esc(s.folder) + '</span> <button class="link" id="copyfolder" aria-label="Copy the folder path">Copy</button>']]
-    .map(([k, v]) => '<dt>' + esc(k) + '</dt><dd>' + v + '</dd>').join('');
-  document.getElementById('copyfolder').addEventListener('click', async (e) => {
-    const b = e.currentTarget;
-    try { await navigator.clipboard.writeText(s.folder); b.textContent = 'Copied'; }
-    catch { getSelection().selectAllChildren(document.getElementById('folder')); b.textContent = 'Press ⌘C to copy'; }
-    setTimeout(() => { b.textContent = 'Copy'; }, 2000);
-  });
-}).catch((e) => { saved.className = 'error'; saved.textContent = e.message; });
-lang.addEventListener('change', async () => {
-  lang.disabled = true; saved.className = 'hint'; saved.textContent = 'Saving…';
-  try { await call('setLanguage', { language: lang.value }); saved.className = 'ok'; saved.textContent = 'Saved'; }
-  catch (e) { saved.className = 'error'; saved.textContent = e.message; }
-  finally { lang.disabled = false; setTimeout(() => { if (saved.textContent === 'Saved') saved.textContent = ''; }, 2000); }
-});
-</script>
+<script src="settings.js"></script>
 </body>
 </html>

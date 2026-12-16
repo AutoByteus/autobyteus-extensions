@@ -19,9 +19,9 @@ test('packs voice-input with the contract layout, the same bytes each time', asy
   const second = await packExtension('voice-input', { outDir: out })
   assert.equal(first.sha256, second.sha256)
   const files = readTarGz(await fs.readFile(first.file))
-  assert.deepEqual([...files.keys()].sort(), ['extension.json', 'server/index.mjs', 'ui/index.html'])
-  assert.equal(JSON.parse(files.get('extension.json')).offeredOn, 'desktop-node')
-  await assert.rejects(packExtension('voice-input', { outDir: out, expectVersion: '9.9.9' }), /is version 1\.0\.0, not 9\.9\.9/)
+  assert.deepEqual([...files.keys()].sort(), ['extension.json', 'server/index.mjs', 'ui/index.html', 'ui/settings.js'])
+  assert.equal(JSON.parse(files.get('extension.json')).offeredOn, 'every-node')
+  await assert.rejects(packExtension('voice-input', { outDir: out, expectVersion: '9.9.9' }), /is version 2\.0\.0, not 9\.9\.9/)
 })
 
 test('checks catalog entries against their packages', async () => {
@@ -30,9 +30,9 @@ test('checks catalog entries against their packages', async () => {
   const bytes = await fs.readFile(file)
   const fetchUrl = async () => new Response(bytes)
   const catalogFile = path.join(out, 'catalog.json')
-  const entry = { ...description, packageUrl: 'https://github.com/AutoByteus/autobyteus-extensions/releases/download/voice-input-v1.0.0/voice-input-1.0.0.tar.gz', sha256 }
+  const entry = { ...description, packageUrl: 'https://github.com/AutoByteus/autobyteus-extensions/releases/download/voice-input-v2.0.0/voice-input-2.0.0.tar.gz', sha256 }
   await fs.writeFile(catalogFile, JSON.stringify({ extensions: [entry] }))
-  assert.deepEqual(await checkCatalog(catalogFile, fetchUrl), ['voice-input 1.0.0'])
+  assert.deepEqual(await checkCatalog(catalogFile, fetchUrl), ['voice-input 2.0.0'])
   await fs.writeFile(catalogFile, JSON.stringify({ extensions: [{ ...entry, description: 'changed' }] }))
   await assert.rejects(checkCatalog(catalogFile, fetchUrl), /differs from its catalog entry/)
   await fs.writeFile(catalogFile, JSON.stringify({ extensions: [{ ...entry, sha256: '0'.repeat(64) }] }))
