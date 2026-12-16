@@ -310,7 +310,7 @@ const state = (code, message, fields = {}, phase = 'notReady') => ({
 const unchosen = ctx => canBuild(ctx) ? state('none-chosen', 'Choose a transcription provider.')
   : state('enter-server', 'Enter the address of a transcription server.')
 const loading = () => state('loading', 'Getting ready: the speech model is loading.', {}, 'gettingReady')
-const preparing = () => state('preparing', 'Downloading the transcription server and speech model, about 1.8 GB. This happens once and takes a few minutes.', {}, 'gettingReady')
+const preparing = () => state('preparing', 'Downloading the transcription server and speech model, up to 1.8 GB. This happens once and takes a few minutes.', {}, 'gettingReady')
 const hostOf = p => new URL(p.url).host
 function answer(p, n) {
   const host = hostOf(p)
