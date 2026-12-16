@@ -277,7 +277,7 @@ for (const operation of ['Off','Remove','Update','endpoint']) {
   })
 }
 
-test('Update from 2.0.0 keeps settings and installation byte-for-byte without downloading', async t => {
+test('Update with a saved provider keeps settings and installation byte-for-byte without downloading', async t => {
   await part.stop(ctx)
   await put('settings.json', { language: 'zh', provider: { kind: 'built-in', sharing: null } })
   await put('installation.json', {
