@@ -14,6 +14,9 @@ not prove a live runtime, a desktop window, or an upgrade by the node. Use
 Lima checks. Do not substitute a user's machine or Docker daemon for a scripted
 program.
 
+Tests never write out a package's own version. They read it from the package's `extension.json` or the packed
+description, so raising a version changes no test.
+
 ## Fresh-start build
 Changes to a package, tests, scripts, package.json or the release workflow
 need a clean checkout of the commit. Follow `.github/workflows/release-extension.yml`:
