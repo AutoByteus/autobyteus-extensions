@@ -24,7 +24,7 @@ async function read(ctx, file) {
 async function write(ctx, file, value, signal) {
   const name = path.join(ctx.dir, file), temp = name + '.new'
   await fs.writeFile(temp, JSON.stringify(value) + '\n', { mode: 0o600 })
-  signal?.throwIfAborted()
+  signal.throwIfAborted()
   await fs.rename(temp, name)
 }
 
@@ -112,7 +112,7 @@ async function unpackTarGz(bytes, target, signal) {
     entries.push({ destination, body, header, order: relative.startsWith('bin' + path.sep) ? 2 : relative === 'voice_input_worker.py' ? 1 : 0 })
   }
   for (const { destination, body, header } of entries.sort((a, b) => a.order - b.order)) {
-    signal?.throwIfAborted()
+    signal.throwIfAborted()
     await fs.mkdir(path.dirname(destination), { recursive: true })
     await fs.writeFile(destination + '.new', body)
     if (process.platform !== 'win32') await fs.chmod(destination + '.new', parseInt(field(header, 100, 8).trim() || '644', 8) & 0o777)
@@ -125,10 +125,10 @@ async function overlay(ctx, signal) {
   const asset = manifest.assets.find(a => a.platform + '-' + a.arch === ctx.platform)
   if (!asset || manifest.runtimeVersion !== VERSION) throw new Error(`No transcription server ${VERSION} for ${ctx.platform}.`)
   const archive = await download(asset.url, signal)
-  signal?.throwIfAborted()
+  signal.throwIfAborted()
   if (createHash('sha256').update(archive).digest('hex') !== asset.sha256) throw new Error('The runtime download does not match its checksum.')
   await unpackTarGz(archive, runtimeDir(ctx), signal)
-  signal?.throwIfAborted()
+  signal.throwIfAborted()
   const record = { runtimeVersion: VERSION, backendKind: asset.backendKind, entrypoint: asset.entrypoint, modelId: asset.model.id }
   if (!windows) await fs.chmod(entry(ctx, record), 0o755)
   return { record, model: asset.model }
@@ -343,19 +343,18 @@ async function persist(ctx, next, signal) {
 }
 function clearWork() {
   work?.abort()
-  work = null
-  const stopping = life?.stop()
-  life = null
-  tasks = Promise.all([tasks, stopping, checking]).then(() => {})
-  checking = null
+  tasks = Promise.all([tasks, life?.stop(), checking]).then(() => {})
+  work = life = checking = null
   checkedAt = 0
   return tasks
 }
-function begin(ctx) {
+function takeWork() {
   const previous = clearWork()
   work = new AbortController()
-  const { signal } = work
-  const p = settings.provider
+  return { previous, signal: work.signal }
+}
+function begin(ctx) {
+  const { previous, signal } = takeWork(), p = settings.provider
   if (!p) { status = unchosen(ctx); return }
   if (p.kind === 'endpoint') {
     status = state('checking', `Checking ${hostOf(p)}…`, { host: hostOf(p) }, 'gettingReady')
@@ -397,9 +396,7 @@ function begin(ctx) {
   })
 }
 async function start(ctx) {
-  const previous = clearWork()
-  work = new AbortController()
-  const { signal } = work
+  const { previous, signal } = takeWork()
   lastRestart = 0
   await previous
   const [saved, record] = await Promise.all([loadSettings(ctx), installation(ctx)])
@@ -417,9 +414,7 @@ function view(ctx) {
     builtIn: { available: canBuild(ctx), prepared: prepared ? { runtimeVersion: prepared.runtimeVersion, modelId: prepared.modelId } : null } }
 }
 async function current(ctx) {
-  if (work && settings.provider?.kind === 'endpoint' && checkedAt && Date.now() - checkedAt > 30000) {
-    await check(settings.provider, work.signal)
-  }
+  if (work && settings.provider?.kind === 'endpoint' && checkedAt && Date.now() - checkedAt > 30000) await check(settings.provider, work.signal)
   return view(ctx)
 }
 async function change(ctx, action, input = {}) {
@@ -480,15 +475,20 @@ async function transcribe(bytes) {
 
 // Update · refresh the installed program. Only the 1.0 carry-over changes settings and folders.
 async function install(ctx) {
-  const installed = await installation(ctx)
-  if (!installed) return
-  const saved = await loadSettings(ctx), carryOver = !saved || !Object.hasOwn(saved, 'provider')
-  if (!carryOver && installed.runtimeVersion === VERSION) return
-  ctx.progress({ message: 'Updating the transcription server and keeping the speech model.', percent: null })
-  await publish(ctx, (await overlay(ctx)).record)
-  if (!carryOver) return
-  for (const dir of ['temp', 'downloads']) await fs.rm(path.join(ctx.dir, dir), { recursive: true, force: true })
-  await saveSettings(ctx, { language: saved?.language ?? 'auto', provider: { kind: 'built-in', sharing: null } })
+  const { previous, signal } = takeWork()
+  try {
+    await previous
+    const installed = await installation(ctx)
+    if (!installed) return
+    const saved = await loadSettings(ctx), carryOver = !saved || !Object.hasOwn(saved, 'provider')
+    if (!carryOver && installed.runtimeVersion === VERSION) return
+    signal.throwIfAborted()
+    ctx.progress({ message: 'Updating the transcription server and keeping the speech model.', percent: null })
+    await prepare(ctx, signal)
+    if (!carryOver) return
+    for (const dir of ['temp', 'downloads']) await fs.rm(path.join(ctx.dir, dir), { recursive: true, force: true })
+    await saveSettings(ctx, { language: saved?.language ?? 'auto', provider: { kind: 'built-in', sharing: null } }, signal)
+  } finally { if (work?.signal === signal) work = null }
 }
 
 // The extension contract. Only revealApiKey returns a secret.
