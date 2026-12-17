@@ -4,7 +4,7 @@
       "id": "voice-input",
       "name": "Voice Input",
       "description": "Dictate instead of typing, with built-in transcription (up to 1.8 GB, downloaded once) or another server.",
-      "version": "2.0.1",
+      "version": "2.0.2",
       "contractVersion": 1,
       "offeredOn": "every-node",
       "platforms": [
@@ -20,8 +20,8 @@
           "description": "用说话代替打字。可使用内置转写（需一次性下载，最多约 1.8 GB）或其他服务器。"
         }
       },
-      "packageUrl": "https://github.com/AutoByteus/autobyteus-extensions/releases/download/voice-input-v2.0.1/voice-input-2.0.1.tar.gz",
-      "sha256": "70fbbbe60e4c901a16da93b7fa94fc1b03970f9d133f5ad1bd1e85445aebc9eb"
+      "packageUrl": "https://github.com/AutoByteus/autobyteus-extensions/releases/download/voice-input-v2.0.2/voice-input-2.0.2.tar.gz",
+      "sha256": "99ef9940a441a3eb5ddce9b953932fec397112e192036ae0706fc1e5a9aa1aef"
     },
     {
       "id": "private-network-tailscale",
