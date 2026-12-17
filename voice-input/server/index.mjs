@@ -10,7 +10,7 @@ import { createInterface } from 'node:readline'
 import { setImmediate } from 'node:timers/promises'
 import { gunzipSync } from 'node:zlib'
 
-const VERSION = '0.4.1'
+export const VERSION = '0.4.1'
 const MANIFEST = `https://github.com/AutoByteus/autobyteus-voice-runtime/releases/download/v${VERSION}/voice-input-runtime-manifest.json`
 const MAX_WAV = 25 * 1024 * 1024
 const canBuild = ctx => ['darwin-arm64', 'darwin-x64', 'linux-x64', 'win32-x64'].includes(ctx.platform)

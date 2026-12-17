@@ -8,6 +8,9 @@ import path from 'node:path'
 import { test, before, after, beforeEach, afterEach } from 'node:test'
 import { setTimeout as delay } from 'node:timers/promises'
 import { packTarGz } from '../scripts/lib/tar-gz.mjs'
+import { VERSION } from '../voice-input/server/index.mjs'
+
+const previousRuntime = 'previous-runtime'
 
 const launcher = `#!/usr/bin/env node
 const fs = require('node:fs'), http = require('node:http')
@@ -43,7 +46,7 @@ if (args[0] === 'prepare') {
 const archive = packTarGz([{ name: 'bin/voice-input-worker', data: Buffer.from(launcher) }])
 const sha = createHash('sha256').update(archive).digest('hex')
 const api = http.createServer(async (req, res) => {
-  if (req.url === '/manifest') return res.end(JSON.stringify({runtimeVersion:'0.4.1', assets:[{
+  if (req.url === '/manifest') return res.end(JSON.stringify({runtimeVersion:VERSION, assets:[{
     platform:'darwin', arch:'arm64', entrypoint:'bin/voice-input-worker', backendKind:'mlx',
     model:{id:'sample',sourceRepo:'test/sample'}, url:base+'/archive', sha256:checksum,
   }]}))
@@ -286,7 +289,7 @@ async function preparedNode(runtimeVersion) {
 }
 
 test('Update refreshes an older runtime without touching settings, environment, model or working folders', async () => {
-  await preparedNode('0.4.0')
+  await preparedNode(previousRuntime)
   const settings = await fs.readFile(path.join(ctx.dir, 'settings.json'), 'utf8')
   const keep = ['runtime/.venv/.bootstrap-complete', 'models/sample/weights', 'downloads/old', 'temp/old']
   for (const file of keep) {
@@ -297,19 +300,19 @@ test('Update refreshes an older runtime without touching settings, environment, 
   ctx.progress = update => progress.push(update)
   await part.install(ctx)
   assert.deepEqual(progress, [{ message: 'Updating the transcription server and keeping the speech model.', percent: null }])
-  assert.equal((await json('installation.json')).runtimeVersion, '0.4.1')
+  assert.equal((await json('installation.json')).runtimeVersion, VERSION)
   assert.equal(await fs.readFile(path.join(ctx.dir, 'runtime/bin/voice-input-worker'), 'utf8'), launcher)
   assert.equal(await fs.readFile(path.join(ctx.dir, 'settings.json'), 'utf8'), settings)
   for (const file of keep) assert.equal(await fs.readFile(path.join(ctx.dir, file), 'utf8'), 'keep')
   assert.equal(await events(), '')
   await part.start(ctx)
   await reach('ready-here')
-  assert.equal((await view()).builtIn.prepared.runtimeVersion, '0.4.1')
+  assert.equal((await view()).builtIn.prepared.runtimeVersion, VERSION)
   assert.equal(await events(), 'start\nup\n')
 })
 
 test('Update leaves the installed version intact when the download fails', async t => {
-  await preparedNode('0.4.0')
+  await preparedNode(previousRuntime)
   const before = await json('installation.json')
   t.mock.method(globalThis, 'fetch', async () => new Response(null, { status: 503 }))
   await assert.rejects(part.install(ctx), /download returned HTTP 503/)
@@ -318,7 +321,7 @@ test('Update leaves the installed version intact when the download fails', async
 })
 
 test('Update with a saved provider and current runtime skips the download and preserves both records', async t => {
-  await preparedNode('0.4.1')
+  await preparedNode(VERSION)
   const snapshot = () => Promise.all(['settings.json', 'installation.json'].map(file => fs.readFile(path.join(ctx.dir, file))))
   const original = await snapshot()
   const requests = []
@@ -334,7 +337,7 @@ test('Update with a saved provider and current runtime skips the download and pr
 test('Update keeps language, environment and model even across interrupted overlay', async () => {
   await part.stop(ctx)
   await put('settings.json',{language:'zh'})
-  await put('installation.json',{runtimeVersion:'0.3.2',modelId:'sample'})
+  await put('installation.json',{runtimeVersion:previousRuntime,modelId:'sample'})
   for (const file of ['runtime/.venv/.bootstrap-complete','models/sample/weights','downloads/old','temp/old']) {
     await fs.mkdir(path.dirname(path.join(ctx.dir,file)),{recursive:true})
     await fs.writeFile(path.join(ctx.dir,file),'keep')
@@ -345,7 +348,7 @@ test('Update keeps language, environment and model even across interrupted overl
   checksum=sha
   await part.install(ctx)
   assert.deepEqual(await json('settings.json'),{language:'zh',provider:{kind:'built-in',sharing:null}})
-  assert.equal((await json('installation.json')).runtimeVersion,'0.4.1')
+  assert.equal((await json('installation.json')).runtimeVersion,VERSION)
   await fs.access(path.join(ctx.dir,'runtime/.venv/.bootstrap-complete'))
   await fs.access(path.join(ctx.dir,'models/sample/weights'))
   await assert.rejects(fs.access(path.join(ctx.dir,'temp')), /ENOENT/)
