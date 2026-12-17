@@ -8,6 +8,9 @@ import path from 'node:path'
 import { test, before, after, beforeEach, afterEach } from 'node:test'
 import { setTimeout as delay } from 'node:timers/promises'
 import { packTarGz } from '../scripts/lib/tar-gz.mjs'
+import { VERSION } from '../voice-input/server/index.mjs'
+
+const previousRuntime = 'previous-runtime'
 
 const launcher = `#!/usr/bin/env node
 const fs = require('node:fs'), http = require('node:http')
@@ -17,6 +20,7 @@ const log = x => fs.appendFileSync(process.env.TEST_EVENTS, x + '\\n')
 if (args[0] === 'prepare') {
   if (!arg('--lock-file').endsWith('prepare.lock')) process.exit(2)
   log('prepare')
+  if (process.env.TEST_PREPARE_FAIL) { console.error('Preparation failed.'); process.exit(1) }
   if (process.env.TEST_PAUSE) {
     console.error('{"type":"waiting-for-lock"}')
     setInterval(() => {}, 100)
@@ -43,7 +47,7 @@ if (args[0] === 'prepare') {
 const archive = packTarGz([{ name: 'bin/voice-input-worker', data: Buffer.from(launcher) }])
 const sha = createHash('sha256').update(archive).digest('hex')
 const api = http.createServer(async (req, res) => {
-  if (req.url === '/manifest') return res.end(JSON.stringify({runtimeVersion:'0.4.0', assets:[{
+  if (req.url === '/manifest') return res.end(JSON.stringify({runtimeVersion:VERSION, assets:[{
     platform:'darwin', arch:'arm64', entrypoint:'bin/voice-input-worker', backendKind:'mlx',
     model:{id:'sample',sourceRepo:'test/sample'}, url:base+'/archive', sha256:checksum,
   }]}))
@@ -99,7 +103,7 @@ beforeEach(async () => {
 afterEach(async () => {
   await part.stop(ctx)
   await fs.rm(ctx.dir, {recursive:true,force:true})
-  for (const k of ['TEST_PAUSE','TEST_CRASH','TEST_FAIL','TEST_EVENTS']) delete process.env[k]
+  for (const k of ['TEST_PAUSE','TEST_PREPARE_FAIL','TEST_CRASH','TEST_FAIL','TEST_EVENTS']) delete process.env[k]
 })
 
 test('Auto describes language detection in both locales and the HTML fallback', async () => {
@@ -277,12 +281,83 @@ for (const operation of ['Off','Remove','Update','endpoint']) {
   })
 }
 
-test('Update with a saved provider keeps settings and installation byte-for-byte without downloading', async t => {
+async function preparedNode(runtimeVersion) {
   await part.stop(ctx)
   await put('settings.json', { language: 'zh', provider: { kind: 'built-in', sharing: null } })
   await put('installation.json', {
-    runtimeVersion: '0.4.0', backendKind: 'mlx', entrypoint: 'bin/voice-input-worker', modelId: 'sample',
+    runtimeVersion, backendKind: 'mlx', entrypoint: 'bin/voice-input-worker', modelId: 'sample',
   })
+}
+
+test('Update prepares an older runtime in place and preserves settings, model and working folders', async () => {
+  await preparedNode(previousRuntime)
+  const settings = await fs.readFile(path.join(ctx.dir, 'settings.json'), 'utf8')
+  const keep = ['runtime/.venv/keep-file', 'models/sample/weights', 'downloads/old', 'temp/old']
+  for (const file of keep) {
+    await fs.mkdir(path.dirname(path.join(ctx.dir, file)), { recursive: true })
+    await fs.writeFile(path.join(ctx.dir, file), 'keep')
+  }
+  const progress = []
+  ctx.progress = update => progress.push(update)
+  await part.install(ctx)
+  assert.deepEqual(progress, [{ message: 'Updating the transcription server and keeping the speech model.', percent: null }])
+  assert.equal((await json('installation.json')).runtimeVersion, VERSION)
+  assert.equal(await fs.readFile(path.join(ctx.dir, 'runtime/bin/voice-input-worker'), 'utf8'), launcher)
+  assert.equal(await fs.readFile(path.join(ctx.dir, 'settings.json'), 'utf8'), settings)
+  for (const file of keep) assert.equal(await fs.readFile(path.join(ctx.dir, file), 'utf8'), 'keep')
+  assert.equal(await events(), 'prepare\n')
+  await part.start(ctx)
+  await reach('ready-here')
+  assert.equal((await view()).builtIn.prepared.runtimeVersion, VERSION)
+  assert.equal(await events(), 'prepare\nstart\nup\n')
+})
+
+test('Update leaves the installed version intact when the download fails', async t => {
+  await preparedNode(previousRuntime)
+  const before = await json('installation.json')
+  t.mock.method(globalThis, 'fetch', async () => new Response(null, { status: 503 }))
+  await assert.rejects(part.install(ctx), /download returned HTTP 503/)
+  assert.deepEqual(await json('installation.json'), before)
+  assert.equal(await events(), '')
+})
+
+test('Update leaves the old record when preparation fails', async () => {
+  await preparedNode(previousRuntime)
+  const before = await json('installation.json')
+  process.env.TEST_PREPARE_FAIL = 'yes'
+  await assert.rejects(part.install(ctx), /Preparation failed/)
+  assert.equal(await events(), 'prepare\n')
+  assert.deepEqual(await json('installation.json'), before)
+})
+
+test('stop aborts an Update waiting for the prepare lock; a retry can finish it', async () => {
+  await preparedNode(previousRuntime)
+  const before = await json('installation.json')
+  process.env.TEST_PAUSE = 'yes'
+  const pending = assert.rejects(part.install(ctx))
+  await until(async () => (await events()).includes('prepare'))
+  const then = Date.now()
+  await part.stop(ctx)
+  await pending
+  assert.ok(Date.now() - then < 4500)
+  assert.deepEqual(await json('installation.json'), before)
+  delete process.env.TEST_PAUSE
+  await part.install(ctx)
+  assert.equal(await events(), 'prepare\nprepare\n')
+  assert.equal((await json('installation.json')).runtimeVersion, VERSION)
+})
+
+test('stop during the initial record read prevents an Update from starting preparation', async () => {
+  await preparedNode(previousRuntime)
+  const pending = assert.rejects(part.install(ctx), { name: 'AbortError' })
+  await part.stop(ctx)
+  await pending
+  assert.equal(await events(), '')
+  assert.equal((await json('installation.json')).runtimeVersion, previousRuntime)
+})
+
+test('Update with a saved provider and current runtime skips the download and preserves both records', async t => {
+  await preparedNode(VERSION)
   const snapshot = () => Promise.all(['settings.json', 'installation.json'].map(file => fs.readFile(path.join(ctx.dir, file))))
   const original = await snapshot()
   const requests = []
@@ -292,14 +367,15 @@ test('Update with a saved provider keeps settings and installation byte-for-byte
 
   await part.install(ctx)
   assert.deepEqual(requests, [])
+  assert.equal(await events(), '')
   assert.deepEqual(await snapshot(), original)
 })
 
 test('Update keeps language, environment and model even across interrupted overlay', async () => {
   await part.stop(ctx)
   await put('settings.json',{language:'zh'})
-  await put('installation.json',{runtimeVersion:'0.3.2',modelId:'sample'})
-  for (const file of ['runtime/.venv/.bootstrap-complete','models/sample/weights','downloads/old','temp/old']) {
+  await put('installation.json',{runtimeVersion:previousRuntime,modelId:'sample'})
+  for (const file of ['runtime/.venv/keep-file','models/sample/weights','downloads/old','temp/old']) {
     await fs.mkdir(path.dirname(path.join(ctx.dir,file)),{recursive:true})
     await fs.writeFile(path.join(ctx.dir,file),'keep')
   }
@@ -309,11 +385,11 @@ test('Update keeps language, environment and model even across interrupted overl
   checksum=sha
   await part.install(ctx)
   assert.deepEqual(await json('settings.json'),{language:'zh',provider:{kind:'built-in',sharing:null}})
-  assert.equal((await json('installation.json')).runtimeVersion,'0.4.0')
-  await fs.access(path.join(ctx.dir,'runtime/.venv/.bootstrap-complete'))
+  assert.equal((await json('installation.json')).runtimeVersion,VERSION)
+  await fs.access(path.join(ctx.dir,'runtime/.venv/keep-file'))
   await fs.access(path.join(ctx.dir,'models/sample/weights'))
   await assert.rejects(fs.access(path.join(ctx.dir,'temp')), /ENOENT/)
-  assert.equal(await events(),'')
+  assert.equal(await events(), 'prepare\n')
   await part.start(ctx)
   await reach('ready-here')
 })

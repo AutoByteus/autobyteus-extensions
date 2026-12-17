@@ -21,7 +21,7 @@ scripts/                pack, check-catalog, sign-catalog
 
 | Extension | Offered on | What it downloads |
 | --- | --- | --- |
-| `voice-input` | every node | nothing on install; Built-in prepares the transcription server (runtime 0.4.0) and speech model once |
+| `voice-input` | every node | nothing on install; Built-in prepares the transcription server (runtime 0.4.1 in Voice Input 2.0.2) and speech model once |
 | Tailscale (`private-network-tailscale`) | every node | the AutoByteus Tailscale program (pinned 0.2.0, `AutoByteus/autobyteus-tailscale`): this node joins the owner's tailnet as a machine of its own; `provides: "private-network"` |
 | Your VPN (`private-network-own-vpn`) | every node not in a container | nothing: it uses the VPN this computer is already on (WireGuard, OpenVPN, …); `provides: "private-network"`, `networkKind: "routed"`, contract version 2 |
 | Computer Engine (`computer-engine`) | nodes outside containers on Apple silicon Macs or Linux x86_64 | about 1 GB on Mac or 0.90 GiB on Linux, each file pinned by SHA-256: Lima 2.3.1, the Ubuntu 26.04 cloud image, Docker Engine and CLI 29.10.2; about 4 GB of disk after Install, growing with computers' images to 100 GB at most, freed by Remove; `provides: "computer-engine"`, contract version 4 |
@@ -34,8 +34,11 @@ the model name for services that need it. Recordings go to that address; HTTPS i
 loopback and private networks. Use only a trusted LAN or encrypted private network with plain HTTP.
 
 **Auto (detects the language)** leaves language detection to the transcription server. Voice Input
-omits the `language` field for Auto and sends `en` for English or `zh` for Chinese. Updating from 2.0.0
-to 2.0.1 keeps your provider and language settings without downloading the runtime or model again.
+omits the `language` field for Auto and sends `en` for English or `zh` for Chinese. Updating from 2.0.x
+keeps your provider, language and sharing settings. If a local runtime is installed and the pin changes,
+Update fetches the new runtime and prepares its dependencies before activating the new package. It
+keeps the existing transcription model. A node without a local runtime does not download one on Update.
+Update the computer hosting Built-in even if your phone connects through a different node.
 
 The server part sends mono 16 kHz WAV by multipart POST to /v1/audio/transcriptions. GET /v1/models
 checks reachability and authorization, not whether a particular model will work. There is no automatic
@@ -44,9 +47,10 @@ listens only on loopback unless shared. Sharing creates a key required even loca
 the old one; turning sharing off forgets both port and key. Changing to Other server keeps the download
 but stops the server. Remove deletes settings and downloaded files.
 
-Updating from 1.0.0 overlays the small runtime files without rebuilding the environment or fetching the
-model. It preserves language and selects Built-in with sharing off. For development, point
-AUTOBYTEUS_VOICE_INPUT_MANIFEST_URL at a manifest for 0.4.0. The archive checksum is still checked.
+Updating from 1.0.0 preserves language and selects Built-in with sharing off. Preparation can install new
+dependencies when the runtime's requirements change. For development, point
+`AUTOBYTEUS_VOICE_INPUT_MANIFEST_URL` at a manifest matching `VERSION` in `voice-input/server/index.mjs`.
+The archive checksum is still checked.
 
 ### Your VPN (`private-network-own-vpn`): a routed network provider
 
@@ -150,7 +154,11 @@ Validation checks the description, not whether the VM boots or the guest has wor
 
 Nothing is released without the founder's word.
 
-**Voice Input**: for 2.0.1, release the package (`voice-input-v2.0.1`) and verify its archive and
+**Voice Input**: for 2.0.2, publish and verify runtime v0.4.1, then the pinned package, then
+the AutoByteus beta with the Android recorder change, then the signed catalog. Verify Update from an
+existing 2.0.x installation with Built-in prepared; the active server must report the new runtime.
+
+For 2.0.1, release the package (`voice-input-v2.0.1`) and verify its archive and
 checksum. Then obtain separate approval to update and publish the signed catalog. This label fix
 requires no new runtime or app release.
 

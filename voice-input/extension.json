@@ -2,7 +2,7 @@
   "id": "voice-input",
   "name": "Voice Input",
   "description": "Dictate instead of typing, with built-in transcription (up to 1.8 GB, downloaded once) or another server.",
-  "version": "2.0.1",
+  "version": "2.0.2",
   "contractVersion": 1,
   "offeredOn": "every-node",
   "platforms": [
