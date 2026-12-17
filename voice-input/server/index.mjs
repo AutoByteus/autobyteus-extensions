@@ -10,7 +10,7 @@ import { createInterface } from 'node:readline'
 import { setImmediate } from 'node:timers/promises'
 import { gunzipSync } from 'node:zlib'
 
-const VERSION = '0.4.0'
+const VERSION = '0.4.1'
 const MANIFEST = `https://github.com/AutoByteus/autobyteus-voice-runtime/releases/download/v${VERSION}/voice-input-runtime-manifest.json`
 const MAX_WAV = 25 * 1024 * 1024
 const canBuild = ctx => ['darwin-arm64', 'darwin-x64', 'linux-x64', 'win32-x64'].includes(ctx.platform)
@@ -127,7 +127,6 @@ async function overlay(ctx, signal) {
   const archive = await download(asset.url, signal)
   signal?.throwIfAborted()
   if (createHash('sha256').update(archive).digest('hex') !== asset.sha256) throw new Error('The runtime download does not match its checksum.')
-  signal?.throwIfAborted()
   await unpackTarGz(archive, runtimeDir(ctx), signal)
   signal?.throwIfAborted()
   const record = { runtimeVersion: VERSION, backendKind: asset.backendKind, entrypoint: asset.entrypoint, modelId: asset.model.id }
@@ -479,14 +478,15 @@ async function transcribe(bytes) {
   }
 }
 
-// Carry-over · historical shapes exist only at Update. The old serve command works throughout.
+// Update · refresh the installed program. Only the 1.0 carry-over changes settings and folders.
 async function install(ctx) {
-  if (!await installation(ctx)) return
-  const saved = await loadSettings(ctx)
-  if (saved && Object.hasOwn(saved, 'provider')) return
+  const installed = await installation(ctx)
+  if (!installed) return
+  const saved = await loadSettings(ctx), carryOver = !saved || !Object.hasOwn(saved, 'provider')
+  if (!carryOver && installed.runtimeVersion === VERSION) return
   ctx.progress({ message: 'Updating the transcription server and keeping the speech model.', percent: null })
-  const { record } = await overlay(ctx)
-  await publish(ctx, record)
+  await publish(ctx, (await overlay(ctx)).record)
+  if (!carryOver) return
   for (const dir of ['temp', 'downloads']) await fs.rm(path.join(ctx.dir, dir), { recursive: true, force: true })
   await saveSettings(ctx, { language: saved?.language ?? 'auto', provider: { kind: 'built-in', sharing: null } })
 }
