@@ -95,7 +95,7 @@ const FAST = {
 let base, tools, release, computers, serial = 0
 
 before(async () => {
-  base = await fs.mkdtemp(path.join(os.tmpdir(), 'sfs-'))
+  base = await fs.realpath(await fs.mkdtemp(path.join(os.tmpdir(), 'sfs-')))
   tools = path.join(base, 'tools')
   release = path.join(base, 'release')
   await fs.mkdir(tools)
@@ -377,6 +377,22 @@ test('a disk macOS refuses is said at the form, and nothing is kept', async () =
   await office.act('share', { name: 'projects', folder })
   await until(async () => (await office.state()).share?.state === 'ok', 'sharing')
   assert.equal((await office.state()).shareFailure, null)
+})
+
+test('a folder chosen through a link is shared by its real folder, which AutoByteus is told', async () => {
+  const world = network()
+  const office = await computer(world, 'Office Mac')
+  await office.start()
+  const real = path.join(office.host.home, 'real')
+  const chosen = path.join(office.host.home, 'chosen')
+  await fs.mkdir(real)
+  await fs.symlink(real, chosen)
+
+  await office.act('share', { name: 'projects', folder: chosen })
+  await until(async () => (await office.state()).share?.state === 'ok', 'sharing')
+  assert.equal((await office.act('shares')).shares[0].folder, real)
+  assert.equal((await office.json('share.json')).folder, real)
+  assert.equal(await fs.readlink(path.join(office.host.root, 'projects')), real)
 })
 
 test('another computer lists the share, connects, and both cards say so', async () => {

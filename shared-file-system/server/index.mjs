@@ -561,8 +561,10 @@ function createOwnShare({ records, program, location, limits }) {
           failure = first.state === 'notAllowed' ? { code: 'notAllowed', disk: first.disk } : { code: 'failed' }
           return await halt()
         }
-        await location.link(share.name, share.folder)
-        await records.saveShare(share)
+        // The share is known by its real folder, so a path reached without the links the user went through is in it too.
+        const record = { ...share, folder: await fs.realpath(share.folder).catch(() => share.folder) }
+        await location.link(record.name, record.folder)
+        await records.saveShare(record)
         await ctx.sharesChanged()
         open = true
       } catch (error) {
