@@ -172,6 +172,15 @@ sudo rm -r /Volumes/autobyteus-files/.skills && sudo rmdir /Volumes/autobyteus-f
 sudo rm /etc/sudoers.d/autobyteus-files && sudo rm -r /usr/local/lib/autobyteus-files        # Linux only
 ```
 
+**Update, Turn off and Disconnect** end the mount on that computer. A run that was working in the folder there keeps
+the old, dead folder, also after an Update, which shows no warning: stop that run and write to it again.
+
+**Other limits.** Another computer sees a change after a few seconds, and the app's file list does not refresh by
+itself for it. Two saves of one file at once: the last wins; programs that lock between computers need lock files.
+SQLite's WAL mode does not work in the folder. macOS adds `._` files. A shared disk cannot be ejected until sharing
+stops. After AutoByteus crashes on Linux, a program inside the folder can wait up to a minute. A terminal opened before
+the folder is there must be opened again. Over the internet, git and many small files are slow.
+
 `PROGRAM_SHA256` in `shared-file-system/server/index.mjs` pins each platform's archive of the program release `v0.3.0`.
 Until that release exists the pins are placeholders and an install refuses before downloading anything. A developer's
 own build: set `AUTOBYTEUS_FILE_SERVER_PROGRAM_URL` in the node's environment, read at each install, to a folder (an
