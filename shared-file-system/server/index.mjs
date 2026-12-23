@@ -32,6 +32,7 @@ export const PROGRAM_URL_ENV = 'AUTOBYTEUS_FILE_SERVER_PROGRAM_URL'
 const BINARY = 'autobyteus-file-server'
 const NAME = /^[a-z0-9][a-z0-9_-]{0,39}$/
 const TOKEN = /^[A-Za-z0-9_-]{16,64}$/
+const SYSTEMS = ['darwin', 'linux']
 
 export const LIMITS = Object.freeze({
   askEveryMs: 5_000, // a computer is asked again this long after its answer
@@ -442,6 +443,8 @@ function createLocation(host, limits) {
     remove,
     unmount,
     get mac() { return mac },
+    /** Whose file client uses the folder here: the program answers some of its calls by it. */
+    get system() { return mac ? 'darwin' : 'linux' },
     use(platform) { mac = platform.startsWith('darwin') },
     /** "Set up" is never recorded: it is read from the folder and, on Linux, the helper this version carries. */
     async ready() {
@@ -626,18 +629,18 @@ function createOwnShare({ records, program, location, limits }) {
         },
       }
     },
-    /** Another computer's stream: joined to the program, which is told the account and the token first. */
+    /** Another computer's stream: joined to the program, which is told the account, the token and the system first. */
     accept(ctx, from, input) {
       const share = records.stored.share
       if (!share || share.name !== input.name) return { refused: { code: 'noShare' } }
       if (state() !== 'ok') return { refused: { code: state() } }
-      const { uid, gid, token } = input
-      if (![uid, gid].every((id) => Number.isInteger(id) && id >= 0) || typeof token !== 'string' || !TOKEN.test(token)) {
+      const { uid, gid, token, system } = input
+      if (![uid, gid].every((id) => Number.isInteger(id) && id >= 0) || typeof token !== 'string' || !TOKEN.test(token) || !SYSTEMS.includes(system)) {
         throw new Error('Not an opening of a shared folder.')
       }
       return {
         output: { instance: instanceOf(share) },
-        to: { socketPath: socket(ctx), firstLine: JSON.stringify({ uid, gid, token }) },
+        to: { socketPath: socket(ctx), firstLine: JSON.stringify({ uid, gid, token, system }) },
         joined: (stream) => {
           computers.set(stream, from.name)
           void stream.ended.then(() => computers.delete(stream))
@@ -768,7 +771,7 @@ function createConnections({ records, program, location, limits, host, shareTher
     if (!(await location.ready())) return false // the administrator step is waiting
     if (!c.door) await openDoor(ctx, c)
     const answer = signal.aborted ? null : await ctx.ownNodes.open(c.nodeId,
-      { kind: 'files', name: c.name, uid: host.uid, gid: host.gid, token: c.door.token }, { socketPath: c.door.socket })
+      { kind: 'files', name: c.name, uid: host.uid, gid: host.gid, token: c.door.token, system: location.system }, { socketPath: c.door.socket })
     // Dropped meanwhile: what was opened just now is given up too.
     if (signal.aborted) {
       answer?.connection?.end()

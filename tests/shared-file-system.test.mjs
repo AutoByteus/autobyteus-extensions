@@ -414,7 +414,7 @@ test('another computer lists the share, connects, and both cards say so', async 
   assert.equal(mount[2], path.join(laptop.host.root, 'projects'))
   // The storage computer's program is told the account and the door's token before anything else.
   const opening = JSON.parse(await until(() => office.read('openings.log'), 'the opening line'))
-  assert.deepEqual(opening, { uid: process.getuid(), gid: process.getgid(), token: mount[1].slice('127.0.0.1:/'.length) })
+  assert.deepEqual(opening, { uid: process.getuid(), gid: process.getgid(), token: mount[1].slice('127.0.0.1:/'.length), system: 'darwin' })
   // The row says "connected" a moment before the record is written and AutoByteus is told.
   await until(() => laptop.told.at(-1)?.shares.length, 'AutoByteus told of the connection')
   assert.deepEqual(await laptop.json('connections.json'), [{ nodeId: office.nodeId, nodeName: 'Office Mac', name: 'projects', ended: false }])
@@ -634,11 +634,19 @@ test('asked before it has started, a computer answers from its record, never "no
   const from = { nodeId: laptop.nodeId, name: 'Laptop' }
   assert.deepEqual(await fresh.fromOwnNode.ask(office.ctx, from, { kind: 'share' }),
     { share: { name: 'projects', state: 'starting', disk: null, freeBytes: null, sizeBytes: null } })
-  assert.deepEqual(await fresh.fromOwnNode.open(office.ctx, from, { kind: 'files', name: 'projects', uid: 501, gid: 20, token: 'x'.repeat(32) }),
+  assert.deepEqual(await fresh.fromOwnNode.open(office.ctx, from, { kind: 'files', name: 'projects', uid: 501, gid: 20, token: 'x'.repeat(32), system: 'darwin' }),
     { refused: { code: 'starting' } })
   assert.deepEqual(await fresh.fromOwnNode.open(office.ctx, from, { kind: 'files', name: 'other' }), { refused: { code: 'noShare' } })
   assert.equal((await fresh.actions.shares(office.ctx)).shares[0].name, 'projects')
   world.nodes.clear()
+})
+
+test('a stream is joined to the program only when its opening names the connected computer’s system', async () => {
+  const { office, laptop } = await sharing()
+  const open = async (system) => office.part.fromOwnNode.open(office.ctx, { nodeId: laptop.nodeId, name: 'Laptop' },
+    { kind: 'files', name: 'projects', uid: 501, gid: 20, token: 'x'.repeat(32), system })
+  for (const system of [undefined, '', 'win32', 'linux-x64']) await assert.rejects(open(system), /Not an opening/)
+  assert.equal(JSON.parse((await open('linux')).to.firstLine).system, 'linux')
 })
 
 test('a Connect that does not work is said in the row and leaves nothing behind', async () => {
@@ -700,6 +708,8 @@ test('Linux: the shown command sets up once, the page goes on by itself, and the
   await laptop.act('connect', { nodeId: office.nodeId, name: 'projects' })
   assert.equal(runShown(laptop, (await laptop.state()).step.command).status, 0)
   await rowState(laptop, office, 'connected')
+  // The program answers some calls by the system whose file client asks: the connected computer's.
+  assert.equal(JSON.parse((await until(() => office.read('openings.log'), 'the opening line')).split('\n')[0]).system, 'linux')
   const mount = await laptop.read('mount-calls')
   assert.match(mount, /^-i -t nfs -o vers=3,proto=tcp,mountproto=tcp,addr=127\.0\.0\.1,mountaddr=127\.0\.0\.1,port=(\d+),mountport=\1,nolock,soft,timeo=600,retrans=0,actimeo=3,lookupcache=positive,noresvport,nosuid,nodev 127\.0\.0\.1:\/[A-Za-z0-9_-]{32} /)
   assert.ok(mount.trim().endsWith(path.join(laptop.host.root, 'projects')))

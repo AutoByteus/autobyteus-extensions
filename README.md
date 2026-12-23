@@ -177,10 +177,7 @@ the old, dead folder, also after an Update, which shows no warning: stop that ru
 
 **Other limits.** Another computer sees a change after a few seconds, and the app's file list does not refresh by
 itself for it. Two saves of one file at once: the last wins; programs that lock between computers need lock files.
-One exception is the system's NFS client: if a computer found no file of a name, another then made it, and the first
-saves over it with a shorter text, the end of the other text can stay (Linux with an older kernel, seen on 6.8; macOS
-within a few seconds), also if the file was made read-only. And a current Linux (seen on 7.0) can append to a read-only
-file it has not looked at; saving over one is refused.
+A current Linux (seen on 7.0) can append to a read-only file it has not looked at; saving over one is refused.
 SQLite's WAL mode does not work in the folder. macOS adds `._` files. A shared disk cannot be ejected until sharing
 stops. After AutoByteus crashes on Linux, a program inside the folder can wait up to a minute. A terminal opened before
 the folder is there must be opened again. Over the internet, git and many small files are slow.
