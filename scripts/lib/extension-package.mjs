@@ -1,4 +1,4 @@
-// The extension package layout and description rules (AutoByteus extension contract, versions 1 to 4, §1 and §2).
+// The extension package layout and description rules (AutoByteus extension contract, versions 1 to 5, §1 and §2).
 import fs from 'node:fs/promises'
 import path from 'node:path'
 
@@ -25,8 +25,10 @@ export function checkDescription(description, where) {
   }
   // A role a node fills (autobyteus-661); `computer-engine` needs contract version 4 (autobyteus-808: `start`'s folders
   // carry `mountPoint`), so an older AutoByteus, which would send the broad roots, shows "Needs a newer AutoByteus".
+  // `shared-file-system` needs contract version 5 (autobyteus-834: streams between the owner's nodes).
   if (description?.provides !== undefined && !(description.provides === 'private-network'
-    || (description.provides === 'computer-engine' && description.contractVersion >= 4))) {
+    || (description.provides === 'computer-engine' && description.contractVersion >= 4)
+    || (description.provides === 'shared-file-system' && description.contractVersion >= 5))) {
     problems.push('provides')
   }
   if (problems.length) throw new Error(`${where}: invalid ${problems.join(', ')}`)

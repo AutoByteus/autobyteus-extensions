@@ -2,7 +2,7 @@
 
 AutoByteus's extensions: optional capabilities a node installs from Settings → Extensions. This repository holds every
 extension's package (one folder per extension) and the catalog AutoByteus trusts. AutoByteus installs only the
-extensions this catalog lists, signed with AutoByteus's catalog key (the extension contract, versions 1 to 4:
+extensions this catalog lists, signed with AutoByteus's catalog key (the extension contract, versions 1 to 5:
 AutoByteus's `autobyteus-server-ts/docs/modules/extensions.md`).
 
 Rule for every extension: anything valuable lives in the program it downloads or a service AutoByteus runs, never in
@@ -25,6 +25,7 @@ scripts/                pack, check-catalog, sign-catalog
 | Tailscale (`private-network-tailscale`) | every node | the AutoByteus Tailscale program (pinned 0.2.0, `AutoByteus/autobyteus-tailscale`): this node joins the owner's tailnet as a machine of its own; `provides: "private-network"` |
 | Your VPN (`private-network-own-vpn`) | every node not in a container | nothing: it uses the VPN this computer is already on (WireGuard, OpenVPN, …); `provides: "private-network"`, `networkKind: "routed"`, contract version 2 |
 | Computer Engine (`computer-engine`) | nodes outside containers on Apple silicon Macs or Linux x86_64 | about 1 GB on Mac or 0.90 GiB on Linux, each file pinned by SHA-256: Lima 2.3.1, the Ubuntu 26.04 cloud image, Docker Engine and CLI 29.10.2; about 4 GB of disk after Install, growing with computers' images to 100 GB at most, freed by Remove; `provides: "computer-engine"`, contract version 4 |
+| Shared File System (`shared-file-system`) | Macs and Linux computers not in a container | the AutoByteus file server (pinned 0.3.0, `AutoByteus/autobyteus-file-server`); `provides: "shared-file-system"`, contract version 5 |
 
 ### Voice Input
 
@@ -138,11 +139,51 @@ within core's 5 s. An extension developer can set
 platform's pinned file names, each still checked against its pin. `scripts/lib/extension-package.mjs` allows `provides:
 "computer-engine"` only with contract version 4 or higher. Its page lists what it brought and their licences.
 
+### Shared File System (`shared-file-system`): one folder on all the owner's computers
+
+Contract version 5 (autobyteus-834). One computer shares one folder; the owner's other computers use it at the same
+path, `/Volumes/autobyteus-files/<name>`, so agents on any of them work in the same files. The part gets `ctx.ownNodes`
+(the owner's other computers: list, ask, open a stream), `ctx.shortDir` for its sockets and `ctx.sharesChanged`, and
+answers the other computers through `fromOwnNode`; an older AutoByteus shows "Needs a newer AutoByteus".
+`scripts/lib/extension-package.mjs` allows `provides: "shared-file-system"` only with contract version 5 or higher.
+
+The files travel as NFS version 3 between programs on loopback: `autobyteus-file-server share` serves the folder on the
+sharing computer, and `door` on each connecting computer is a loopback port that AutoByteus's stream joins to it. The
+system's own NFS client mounts it. Nothing listens on a network for it. A whole disk, a system folder, a place of keys
+or passwords, and a folder that contains one are never shared (the program's `check` decides). The page's sentences are
+in `ui/words.js`; the part answers codes and values.
+
+**The one administrator step**, once on each computer, when it is first needed:
+
+- macOS: the system's password window makes `/Volumes/autobyteus-files`, the user's and mode 555, so that nothing can be
+  written where nothing is mounted. Mounting itself needs no administrator.
+- Linux: the page shows one command. It makes that folder (root's), a root-owned helper
+  `/usr/local/lib/autobyteus-files/helper` that makes entries and mounts only directly inside the folder, and
+  `/etc/sudoers.d/autobyteus-files`, which lets that one user run that helper. The command checks the script by SHA-256
+  before it runs it.
+
+The node's records are `share.json` (the name, the folder, its disk and a secret, mode 0600) and `connections.json`.
+Turn off unmounts and keeps them. Remove unmounts and deletes them; the files stay where they are, and so does the
+one-time setup. To undo that by hand, after Remove, with nothing shared or connected (`rmdir` refuses a folder that
+still holds anything):
+
+```
+sudo rm -r /Volumes/autobyteus-files/.skills && sudo rmdir /Volumes/autobyteus-files          # macOS and Linux
+sudo rm /etc/sudoers.d/autobyteus-files && sudo rm -r /usr/local/lib/autobyteus-files        # Linux only
+```
+
+`PROGRAM_SHA256` in `shared-file-system/server/index.mjs` pins each platform's archive of the program release `v0.3.0`.
+Until that release exists the pins are placeholders and an install refuses before downloading anything. A developer's
+own build: set `AUTOBYTEUS_FILE_SERVER_PROGRAM_URL` in the node's environment, read at each install, to a folder (an
+`http(s)` URL or a local path) holding the archives and their `SHA256SUMS`, the release's own layout.
+
 ## Tests
 
 `npm test` (Node 22, no dependencies): the Voice Input, Tailscale and Computer Engine server parts against scripted
 programs (the Computer Engine's with test pins and a scripted `limactl` and `docker`), the Your VPN
-server part and page against a stand-in for core's host network, packing, the catalog check and signing.
+server part and page against a stand-in for core's host network, the Shared File System server part (two computers
+joined in memory over real local sockets, with a scripted file server and system tools; nothing is mounted and no
+password is asked), packing, the catalog check and signing.
 
 The Computer Engine tests check setup and in-place update YAML for both platforms. Linux tests also
 check the exact shares on start and after an access change. For the Mac setup and update files,
@@ -178,6 +219,12 @@ fields (`provides`, `networkKind` and `needsHostNetwork` included) plus `package
 **The Computer Engine's order** (each step on the founder's word): the AutoByteus app that reads contract version 4 and
 gives each shared folder its mount point (autobyteus-808) is released first; then the package (`computer-engine-v1.0.0`), then its catalog
 entry: its `extension.json` fields (`provides` included) plus `packageUrl` and `sha256` from that release.
+
+**Shared File System's order** (each step on the founder's word): the AutoByteus app that reads contract version 5
+(autobyteus-834) is released first; then the program (`AutoByteus/autobyteus-file-server`, `v0.3.0`; the repository
+`autobyteus-nfs` is renamed with it) → fill `PROGRAM_SHA256` from that release's `SHA256SUMS` → release the package
+(`shared-file-system-v1.0.0`) → its catalog entry and the catalog. A package whose `PROGRAM_SHA256` still holds
+placeholders is never released.
 
 1. **A package.** Raise the version in `<id>/extension.json`, merge, then push the tag `<id>-v<version>` (for example
    `voice-input-v2.0.0`). The workflow *Release an extension* tests, packs and publishes `<id>-<version>.tar.gz` and
