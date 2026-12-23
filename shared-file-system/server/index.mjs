@@ -102,10 +102,20 @@ function run(command, args, { env, input = '', timeoutMs, signal } = {}) {
   })
 }
 
-/** A file written whole: a write cut short leaves the earlier file. Every file written here is the user's alone. */
-async function writeWhole(file, content) {
-  await fs.writeFile(`${file}.new`, content, { mode: 0o600 })
-  await fs.rename(`${file}.new`, file)
+/**
+ * A file written whole: it is on the disk before it takes its place, so a write cut short, also by a power cut, leaves
+ * the earlier file and never an empty one. Every file written here is the user's alone.
+ */
+async function writeWhole(file, content, mode = 0o600) {
+  const fresh = `${file}.new`
+  const handle = await fs.open(fresh, 'w', mode)
+  try {
+    await handle.writeFile(content)
+    await handle.sync()
+  } finally {
+    await handle.close()
+  }
+  await fs.rename(fresh, file)
 }
 
 // ---------------------------------------------------------------------------------------------------- stored records
@@ -226,7 +236,7 @@ function createProgram(host, limits, pins) {
       const fresh = `${folder(ctx.dir)}.new`
       await fs.rm(fresh, { recursive: true, force: true })
       await fs.mkdir(fresh, { recursive: true })
-      await fs.writeFile(path.join(fresh, BINARY), file, { mode: 0o755 })
+      await writeWhole(path.join(fresh, BINARY), file, 0o755)
       await fs.rm(folder(ctx.dir), { recursive: true, force: true })
       await fs.rename(fresh, folder(ctx.dir))
     },
