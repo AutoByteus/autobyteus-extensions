@@ -11,6 +11,7 @@ import os from 'node:os'
 import path from 'node:path'
 import { after, afterEach, before, beforeEach, test } from 'node:test'
 import { pathToFileURL } from 'node:url'
+import { runInNewContext } from 'node:vm'
 import { packTarGz } from '../scripts/lib/tar-gz.mjs'
 import { checkDescription } from '../scripts/lib/extension-package.mjs'
 
@@ -367,4 +368,63 @@ test('without the program the card says it is missing', async () => {
   const answer = await part.status(ctxOf())
   assert.equal(answer.message, 'The network program is missing. Remove AutoByteus VPN and install it again.')
   assert.equal(answer.ready, false)
+})
+
+// The page's own two scripts, run with a minimal stand-in for the frame: a scripted `page` answer and a fake root.
+const openPage = async (page, locale = 'en') => {
+  const scripts = await Promise.all(['texts.js', 'page.js'].map((name) => fs.readFile(path.resolve('private-network-autobyteus/ui', name), 'utf8')))
+  const listeners = []
+  const clicks = []
+  const root = { innerHTML: '', querySelectorAll: () => [], contains: () => false, addEventListener: (type, fn) => { if (type === 'click') clicks.push(fn) } }
+  const parent = {
+    postMessage(message) {
+      if (!message.call) return
+      queueMicrotask(() => listeners.forEach((fn) => fn({ source: parent, data: { id: message.id, ok: true, output: page() } })))
+    },
+  }
+  const documentElement = { getBoundingClientRect: () => ({ height: 100 }), lang: 'en' }
+  runInNewContext(scripts.join('\n'), {
+    parent, queueMicrotask, Intl,
+    document: { getElementById: (id) => (id === 'root' ? root : null), documentElement, activeElement: null },
+    addEventListener: (type, fn) => { if (type === 'message') listeners.push(fn) },
+    setInterval: () => 0, setTimeout: () => 0, ResizeObserver: class { observe() {} },
+  })
+  const settle = () => new Promise((resolve) => realTimeout(resolve, 20))
+  listeners.forEach((fn) => fn({ source: parent, data: { locale } }))
+  await settle()
+  return {
+    text: () => root.innerHTML.replace(/<[^>]*>/g, ' ').replace(/\s+/g, ' '),
+    press: async (id) => {
+      clicks.forEach((fn) => fn({ target: { matches: () => false, closest: () => ({ id, dataset: {} }) } }))
+      await settle()
+    },
+  }
+}
+const serverPage = (extra) => ({ state: 'server', address: '203.0.113.7', addressKind: 'ip', port: 51820, domainUpdate: null,
+  localAddress: '192.168.1.20', placement: 'home', onMac: false, portProven: false, problem: null, devices: [], lastCode: null, ...extra })
+
+test('on a Mac the port note says what macOS may ask, and the help says where to allow it', async () => {
+  const note = {
+    en: ['The first device that connects shows that it works. This Mac may then ask whether “autobyteus-vpn” may accept incoming connections. Click Allow.',
+      'On this Mac, look in System Settings → Network → Firewall → Options: “autobyteus-vpn” must be allowed.', 'Check that the rule says UDP, not TCP.'],
+    'zh-CN': ['第一台设备连接成功，就说明端口已开放。这台 Mac 届时可能会询问是否允许“autobyteus-vpn”接受传入网络连接。请点按“允许”。',
+      '在这台 Mac 上，查看“系统设置 → 网络 → 防火墙 → 选项”：必须允许“autobyteus-vpn”。', '请检查规则中是 UDP，而不是 TCP。'],
+  }
+  for (const [locale, [sentences, help, first]] of Object.entries(note)) {
+    const mac = await openPage(() => serverPage({ onMac: true }), locale)
+    assert.ok(mac.text().includes(sentences), mac.text())
+    assert.ok(!mac.text().includes(help), 'the help is closed at first')
+    await mac.press('help')
+    const open = mac.text()
+    assert.ok(open.includes(help) && open.indexOf(help) < open.indexOf(first), 'the Mac’s line stands first')
+  }
+
+  const elsewhere = await openPage(() => serverPage())
+  await elsewhere.press('help')
+  assert.ok(elsewhere.text().includes('The first device that connects shows that it works.'))
+  assert.ok(!elsewhere.text().includes('autobyteus-vpn'), elsewhere.text())
+
+  // Once a device has connected from outside, the note is gone, on a Mac too.
+  const proven = await openPage(() => serverPage({ onMac: true, portProven: true }))
+  assert.ok(!proven.text().includes('autobyteus-vpn'), proven.text())
 })

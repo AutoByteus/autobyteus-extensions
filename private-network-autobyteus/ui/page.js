@@ -123,8 +123,10 @@ function portNote() {
   else where = `<p>${h(view.localAddress ? 'portHome' : 'portHomeNoLan', values)}</p><p>${h('portCloud')}</p>`;
   const change = cloud ? '' : ui.panel === 'port' ? portForm()
     : `<p>${h('portTaken')} <button type="button" class="link inline" id="changePort">${h('changePort')}</button></p>`;
-  const help = ui.help ? `<ul><li>${h('help1')}</li>${cloud ? '' : `<li>${h('help2')}</li><li>${h('help3')}</li>`}</ul>` : '';
-  return `<div class="note"><h3>${h('portTitle', values)}</h3>${where}${change}<p>${h('portProof')}</p>
+  const help = ui.help ? `<ul>${view.onMac ? `<li>${h('helpMac')}</li>` : ''}<li>${h('help1')}</li>${cloud ? '' : `<li>${h('help2')}</li><li>${h('help3')}</li>`}</ul>` : '';
+  // macOS asks when the first device connects, often while the owner is at that device: this note is what he read before.
+  const mac = view.onMac ? `${language === 'zh-CN' ? '' : ' '}${h('portMac')}` : '';
+  return `<div class="note"><h3>${h('portTitle', values)}</h3>${where}${change}<p>${h('portProof')}${mac}</p>
     ${fold('help', ui.help, 'portHelp')}${help}</div>`;
 }
 
