@@ -152,6 +152,8 @@ const make = (over = {}) => {
   return made
 }
 const page = () => part.actions.status(ctx)
+// The generic card's answer: its line in English and in Chinese.
+const card = (ready, message, chinese) => ({ ready, message, messageTranslations: { 'zh-CN': chinese } })
 const view = (run = A) => part.actions.view(ctx, { json: { run } })
 const act = (action = CLICK, run = A) => part.actions.act(ctx, { json: { run, action } })
 const until = async (condition, ms = 4_000) => {
@@ -203,7 +205,7 @@ test('the description: contract version 6, the desktop-control role, Linux only,
 
 test('loaded and not started (Off): not ready, no message', async () => {
   part = make()
-  assert.deepEqual(await part.status(ctx), { ready: false, message: '' })
+  assert.deepEqual(await part.status(ctx), card(false, '', ''))
 })
 
 test('another desktop, another session type or no session bus: not available, and no program is started', async () => {
@@ -211,7 +213,7 @@ test('another desktop, another session type or no session bus: not available, an
     part = make({ env })
     await part.start(ctx)
     assert.equal((await page()).state, 'notSupported')
-    assert.deepEqual(await part.status(ctx), { ready: false, message: 'Not available on this desktop.' })
+    assert.deepEqual(await part.status(ctx), card(false, 'Not available on this desktop.', '此桌面不支持。'))
     assert.deepEqual(await view(), { outcome: 'refused', reason: 'not_ready', message: TEXT.notSupported })
   }
   assert.deepEqual(got(), [])
@@ -232,7 +234,7 @@ test('a missing package: named for apt with its command, by name elsewhere; Chec
   assert.equal(needs.state, 'needs')
   assert.deepEqual(needs.missing, ['gstreamer1.0-pipewire'])
   assert.equal(needs.command, 'sudo apt install gstreamer1.0-pipewire')
-  assert.deepEqual(await part.status(ctx), { ready: false, message: 'A system package is missing.' })
+  assert.deepEqual(await part.status(ctx), card(false, 'A system package is missing.', '缺少系统组件。'))
   assert.deepEqual(await act(), { outcome: 'refused', reason: 'not_ready', message: TEXT.needs })
 
   const elsewhere = make({ osRelease: () => 'ID=fedora\n' })
@@ -269,8 +271,9 @@ test('Allow opens the window for two minutes, stores the token for the user alon
   part = make()
   await part.start(ctx)
   assert.deepEqual(await page(), { state: 'notAllowed', notice: null, inUse: false, agentName: null, missing: [], command: null, words: WORDS })
+  assert.deepEqual(await part.status(ctx), card(false, 'Not allowed yet.', '尚未允许。'))
   assert.equal((await part.actions.allow(ctx)).state, 'asking')
-  assert.deepEqual(await part.status(ctx), { ready: false, message: 'Waiting for your answer.' })
+  assert.deepEqual(await part.status(ctx), card(false, 'Waiting for your answer.', '正在等待你的答复。'))
   assert.deepEqual(await view(), { outcome: 'refused', reason: 'not_allowed', message: TEXT.asking })
   assert.equal((await part.actions.allow(ctx)).state, 'asking') // a second press opens no second window
   await until(async () => (await page()).state === 'allowed')
@@ -278,7 +281,7 @@ test('Allow opens the window for two minutes, stores the token for the user alon
   assert.equal((await fs.stat(path.join(ctx.dir, 'permission.json'))).mode & 0o777, 0o600)
   await until(() => jobs('end').length === 1)
   assert.deepEqual(jobs('session'), [{ do: 'session', appId: APP_ID, restoreToken: null, promptSeconds: 120 }])
-  assert.deepEqual(await part.status(ctx), { ready: true, message: 'Allowed.' })
+  assert.deepEqual(await part.status(ctx), card(true, 'Allowed.', '已允许。'))
 })
 
 for (const [reason, extra, notice] of [
@@ -325,7 +328,7 @@ test('a look: one session with the stored permission and no waiting window; the 
   assert.deepEqual(jobs('act')[0].action, CLICK)
   assert.equal((await page()).inUse, true)
   assert.equal((await page()).agentName, A.agentName)
-  assert.deepEqual(await part.status(ctx), { ready: true, message: 'Allowed. An agent is using the screen.' })
+  assert.deepEqual(await part.status(ctx), card(true, 'Allowed. An agent is using the screen.', '已允许。有智能体正在使用屏幕。'))
 })
 
 test('keys go to the program as key symbols; an unknown name is refused before anything is sent', async () => {
@@ -381,7 +384,7 @@ test("the top bar's stop between calls: stored at once, kept over a restart, unt
   await until(async () => (await page()).state === 'stopped')
   assert.deepEqual(record(), { restoreToken: 'token-next', stopped: true })
   assert.deepEqual(await view(), { outcome: 'refused', reason: 'stopped', message: TEXT.stopped })
-  assert.deepEqual(await part.status(ctx), { ready: true, message: 'Stopped by you.' })
+  assert.deepEqual(await part.status(ctx), card(true, 'Stopped by you.', '已被你停止。'))
 
   await part.stop(ctx)
   part = make()
@@ -492,7 +495,7 @@ test('turned off during a call: the call fails, pictures are deleted, the permis
   assert.equal(appFileText(), APP_FILE)
   assert.deepEqual(jobs('forget'), [])
   await assert.rejects(view(), { message: TEXT.off })
-  assert.deepEqual(await part.status(ctx), { ready: false, message: '' })
+  assert.deepEqual(await part.status(ctx), card(false, '', ''))
 })
 
 test('removed, also while off: the permission and the app file are deleted, the permission from the desktop too', async () => {

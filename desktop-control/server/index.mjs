@@ -44,15 +44,17 @@ export const TEXT = Object.freeze({
   off: 'Desktop Control was turned off, updated or removed.',
 })
 
-/** The generic card's line. */
+/** The generic card's line, with its Chinese in the page's words. */
+const line = (message, chinese) => Object.freeze({ message, messageTranslations: Object.freeze({ 'zh-CN': chinese }) })
 const STATUS = Object.freeze({
-  needs: 'A system package is missing.',
-  notSupported: 'Not available on this desktop.',
-  notAllowed: 'Not allowed yet.',
-  asking: 'Waiting for your answer.',
-  allowed: 'Allowed.',
-  inUse: 'Allowed. An agent is using the screen.',
-  stopped: 'Stopped by you.',
+  off: line('', ''),
+  needs: line('A system package is missing.', '缺少系统组件。'),
+  notSupported: line('Not available on this desktop.', '此桌面不支持。'),
+  notAllowed: line('Not allowed yet.', '尚未允许。'),
+  asking: line('Waiting for your answer.', '正在等待你的答复。'),
+  allowed: line('Allowed.', '已允许。'),
+  inUse: line('Allowed. An agent is using the screen.', '已允许。有智能体正在使用屏幕。'),
+  stopped: line('Stopped by you.', '已被你停止。'),
 })
 
 const refused = (reason, message) => ({ outcome: 'refused', reason, message })
@@ -354,12 +356,9 @@ class Control {
   }
 
   partStatus() {
-    if (!this.#running) return { ready: false, message: '' }
+    if (!this.#running) return { ready: false, ...STATUS.off }
     const state = this.#state()
-    return {
-      ready: state === 'allowed' || state === 'stopped',
-      message: state === 'allowed' && this.#use ? STATUS.inUse : STATUS[state],
-    }
+    return { ready: state === 'allowed' || state === 'stopped', ...STATUS[state === 'allowed' && this.#use ? 'inUse' : state] }
   }
 
   pageStatus() {
