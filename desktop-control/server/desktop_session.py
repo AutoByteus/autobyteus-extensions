@@ -32,6 +32,7 @@ After "started", one command at a time:
       or {"id": n, "refused": "outside_picture" or "not_pasted", "message"}
       Actions: click {x, y, button, count}, drag {x, y, toX, toY}, scroll {x, y, direction, steps},
       type {text, terminal}, keys {keysyms: [...]}. Positions are pixels of the pictures "view" writes.
+      Before anything is sent, the screen is read once: gone or of another size, the program ends with "failed".
   {"do": "end"}                          -> "ended" with reason "ended".
 
 A command that fails has no answer of its own: the program ends with "failed" and a message. Closing stdin ends
@@ -222,18 +223,25 @@ class Session:
 
     def frame(self):
         """The screen as it is now: (sample, (width, height))."""
-        pipeline = Gst.parse_launch(
-            f'pipewiresrc fd={os.dup(self.pipewire)} path={self.node} always-copy=true num-buffers=1 ! videoconvert '
-            '! video/x-raw,format=RGB ! fakesink name=sink enable-last-sample=true sync=false')
-        pipeline.set_state(Gst.State.PLAYING)
-        ending = Gst.MessageType.EOS | Gst.MessageType.ERROR
-        message = pipeline.get_bus().timed_pop_filtered(1 * Gst.SECOND, ending)
-        if message is None:
-            # A screen on which nothing moves may send nothing to a new reader: move the pointer a pixel and back.
-            self.nudge()
-            message = pipeline.get_bus().timed_pop_filtered(4 * Gst.SECOND, ending)
-        sample = pipeline.get_by_name('sink').get_property('last-sample')
-        pipeline.set_state(Gst.State.NULL)
+        # pipewiresrc works on a copy of its own and leaves the one it is given open.
+        descriptor = os.dup(self.pipewire)
+        pipeline = None
+        try:
+            pipeline = Gst.parse_launch(
+                f'pipewiresrc fd={descriptor} path={self.node} always-copy=true num-buffers=1 ! videoconvert '
+                '! video/x-raw,format=RGB ! fakesink name=sink enable-last-sample=true sync=false')
+            pipeline.set_state(Gst.State.PLAYING)
+            ending = Gst.MessageType.EOS | Gst.MessageType.ERROR
+            message = pipeline.get_bus().timed_pop_filtered(1 * Gst.SECOND, ending)
+            if message is None:
+                # A screen on which nothing moves may send nothing to a new reader: move the pointer a pixel and back.
+                self.nudge()
+                message = pipeline.get_bus().timed_pop_filtered(4 * Gst.SECOND, ending)
+            sample = pipeline.get_by_name('sink').get_property('last-sample')
+        finally:
+            if pipeline:
+                pipeline.set_state(Gst.State.NULL)
+            os.close(descriptor)
         if not sample:
             why = message.parse_error()[0].message if message and message.type == Gst.MessageType.ERROR else None
             raise desktop.DesktopError(f'no picture of the screen arrived{f": {why}" if why else ""}')
@@ -284,6 +292,17 @@ class Session:
 
     # The actions
 
+    def require_same_screen(self):
+        """Before an action sends anything: the shared screen is still there, at the size positions are mapped with."""
+        # GNOME ends the stream of a screen that goes or changes but keeps the session. The portal still takes moves on
+        # the ended stream, and buttons and keys name no screen, so they would act on another screen or place.
+        try:
+            size = self.frame()[1]
+        except desktop.DesktopError:
+            size = None
+        if size != self.frame_size:
+            self.fail('The shared screen changed or is gone, so nothing was sent. Look at the desktop again.')
+
     def position(self, x, y):
         """A position in a picture's pixels as the screen's own."""
         width, height = fit(self.frame_size)
@@ -332,6 +351,7 @@ class Session:
     def act(self, action):
         do = {'click': self.click, 'drag': self.drag, 'scroll': self.scroll, 'type': self.type_text,
               'keys': lambda keys: self.press(keys['keysyms'])}
+        self.require_same_screen()
         do[action['type']](action)
         desktop.wait(0.3)  # for the screen to react
         return {}

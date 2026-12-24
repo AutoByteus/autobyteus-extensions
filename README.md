@@ -157,6 +157,9 @@ Ubuntu desktop has them.
   `ctx.dir/permission.json` (mode 0600). Forget permission and Remove delete it from the desktop's store too.
 - **Use.** One run at a time. A session ends after 2 minutes without a call, and when the screen locks. The stop sign in
   GNOME's top bar and the card's Stop both stop control until the user presses Resume, also across restarts.
+  Before an action sends anything, the shared screen is read once: if it has changed (size, scale, orientation) or is
+  gone, nothing is sent and the agent is told to look again. The next look opens a new session, or says that the screen
+  is no longer there.
 - **What is kept.** Pictures are in `ctx.dir/pictures` (mode 0600), deleted after 24 hours and when the extension starts
   or stops. Typed text and the token are never logged.
 - **Typing** pastes through the clipboard, which keeps any text exact on every keyboard layout, and puts the user's

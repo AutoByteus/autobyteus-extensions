@@ -38,7 +38,7 @@ export const TEXT = Object.freeze({
   stopped: 'The user stopped Desktop Control. Ask them to press Resume in Settings → Extensions → Desktop Control. Do not try again before that.',
   locked: 'The screen is locked. Ask the user to unlock it, then try again.',
   inUse: (name) => `${name ?? 'Another agent'} is using the desktop now. Try again when it has finished.`,
-  unknownKey: (name) => `"${name}" is not a key name. Use ctrl, alt, shift, super, enter, tab, escape, backspace, delete, insert, space, up, down, left, right, home, end, pageup, pagedown, f1 to f12, or a single character.`,
+  unknownKey: (name) => `"${name}" is not a key name. Use ctrl, alt, shift, super, enter, tab, escape, backspace, delete, insert, space, up, down, left, right, home, end, pageup, pagedown, f1 to f12, or a single character on the user's keyboard. type_on_desktop types any text.`,
   off: 'Desktop Control was turned off, updated or removed.',
 })
 

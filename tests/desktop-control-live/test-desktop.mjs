@@ -25,8 +25,12 @@ export const until = async (condition, ms = 40_000) => {
   }
 }
 
-// Where the permission window's parts are, from the middle of the screen (GNOME 50).
-const PROMPT = { title: [0, -211], cancel: [-280, -211], share: [282, -211], remember: [-96, -142], interaction: [256, -77], clipboard: [256, -22] }
+// Where the permission window's parts are, from the middle of the first screen (GNOME 50). `secondScreen` is the second
+// screen's picture in the window's choice of screens, which it shows when there are two.
+const PROMPT = {
+  title: [0, -211], cancel: [-280, -211], share: [282, -211], remember: [-96, -142], interaction: [256, -77], clipboard: [256, -22],
+  secondScreen: [84, 150],
+}
 
 /** One test desktop. `screen` is its virtual monitor, in pixels. */
 export const testDesktop = async ({ screen = [1280, 800] } = {}) => {
@@ -110,6 +114,18 @@ export const testDesktop = async ({ screen = [1280, 800] } = {}) => {
       assertState(await desktop.page(part), 'allowed')
     },
     pressStopSign: () => desktop.click([screen[0] - 108, 16]),
+    screens: () => Number(/'(\d+)'/.exec(desktop.shell('global.display.get_n_monitors()'))?.[1]),
+    /** Plugs a second screen in, to the right of the first; `pullScreen` pulls it out. */
+    async plugScreen() {
+      background('python3 /test/second-screen.py >/tmp/second-screen.log 2>&1')
+      await until(() => desktop.screens() === 2)
+      await sleep(2_000)
+    },
+    async pullScreen() {
+      sh('pkill -f "[s]econd-screen.py"')
+      await until(() => desktop.screens() === 1)
+      await sleep(2_000)
+    },
     keyboard: async () => {
       sh('pkill -f "[k]eyboard.py" || true')
       background('python3 /test/keyboard.py >/tmp/keyboard.log 2>&1')

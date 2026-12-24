@@ -15,6 +15,8 @@ const refusal = (answer) => answer.reason ?? answer.outcome
 const click = (x, y, button = 'left', count = 1) => ({ type: 'click', x, y, button, count })
 const type = (text, terminal = false) => ({ type: 'type', text, terminal })
 const keys = (names) => ({ type: 'keys', keys: names })
+// What a person's hand would have done in the window.
+const input = (events) => events.filter((event) => ['press', 'key', 'vscroll', 'hscroll', 'text', 'drag'].includes(event.event))
 // In the 1280x800 test desktop the window starts 32 px down, below the top bar.
 const BUTTON = [640, 111]
 const ENTRY = [640, 196]
@@ -76,6 +78,15 @@ describe('the test desktop, 1280x800', () => {
     const { got } = await desktop.reaching(() => desktop.act(part, { type: 'drag', x: 300, y: 316, toX: 900, toY: 350 }))
     const drag = got.find((event) => event.event === 'drag')
     assert.deepEqual([Math.round(drag.dx), Math.round(drag.dy)], [600, 34])
+  })
+
+  test('looking again and again holds nothing more open', { timeout: 60_000 }, async () => {
+    const open = () => Number(desktop.sh('ls /proc/$(pgrep -f "[d]esktop_session.py")/fd | wc -l').trim())
+    await desktop.view(part)
+    const before = open()
+    for (let look = 0; look < 10; look += 1) await desktop.view(part)
+    const after = open()
+    assert.ok(after < before + 5, `${before} descriptors after one look, ${after} after eleven`)
   })
 
   test('the first click of a new session counts, once', { timeout: 90_000 }, async () => {
@@ -256,5 +267,60 @@ describe('a scaled 2560x1600 screen', () => {
       }
       await scaled.stop(desktop.ctx)
     }
+  })
+
+  test('a scale or orientation changed during a session: nothing is sent, and the next look works', { timeout: 300_000 }, async () => {
+    const set = (change) => desktop.sh(`gdctl set --logical-monitor --primary ${change} --monitor Meta-0`)
+    for (const [change, seen] of [['--scale 2', [1568, 980]], ['--transform 90', [980, 1568]]]) {
+      set('--scale 1') // while no session is held
+      await sleep(2_000)
+      const part = await desktop.part()
+      if ((await desktop.page(part)).state !== 'allowed') await desktop.allow(part) // when this case is run alone
+      await desktop.window()
+      const { got: first } = await desktop.reaching(async () => {
+        await desktop.view(part)
+        await desktop.act(part, click(784, 490))
+      })
+      assert.ok(first.some((event) => event.event === 'press'))
+      set(change)
+      await sleep(3_000)
+      const { got } = await desktop.reaching(() => assert.rejects(desktop.act(part, click(784, 490)), /so nothing was sent/))
+      assert.deepEqual(input(got), [], change)
+      const { picture } = await desktop.view(part)
+      assert.deepEqual([picture.width, picture.height], seen)
+      const { got: again } = await desktop.reaching(() => desktop.act(part, click(picture.width / 2, picture.height / 2)))
+      assert.equal(again.filter((event) => event.event === 'press').length, 1, change)
+      await part.stop(desktop.ctx)
+    }
+    set('--scale 1')
+  })
+})
+
+describe('two screens, the second one shared', () => {
+  let desktop
+  before(async () => { desktop = await testDesktop() }, { timeout: 45 * 60_000 })
+  after(async () => { await desktop?.remove() })
+
+  test('the shared screen pulled out during a session: nothing reaches the other screen', { timeout: 180_000 }, async () => {
+    await desktop.plugScreen()
+    const part = await desktop.part()
+    await part.actions.allow(desktop.ctx)
+    await desktop.answer(part, 'secondScreen', 'interaction', 'share')
+    assert.equal((await desktop.page(part)).state, 'allowed')
+    // The window that reports what reaches it is on the first screen, which is not shared.
+    await desktop.window()
+    desktop.shell("global.get_window_actors().map(a => a.meta_window).find(w => w.get_title() === 'TEST WINDOW').move_to_monitor(0)")
+    await sleep(1_500)
+    await desktop.view(part)
+    const { got: shared } = await desktop.reaching(() => desktop.act(part, click(784, 441)))
+    assert.deepEqual(input(shared), [], 'the agent works on the shared screen')
+
+    await desktop.pullScreen()
+    // Keys name no screen at all: without a look at the shared screen they would arrive here.
+    const { got } = await desktop.reaching(() => assert.rejects(desktop.act(part, keys('enter')), /so nothing was sent/))
+    assert.deepEqual(input(got), [])
+    const { got: later } = await desktop.reaching(async () => assert.equal(refusal(await desktop.act(part, click(100, 100))), 'not_allowed'))
+    assert.deepEqual(input(later), [])
+    assert.deepEqual((await desktop.page(part)).notice, { kind: 'screenGone' })
   })
 })

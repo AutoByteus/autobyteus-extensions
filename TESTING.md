@@ -33,9 +33,9 @@ After a change to its `Dockerfile`, remove the image (`docker image rm desktop-c
 **Never run the session program, or a helper in `tests/desktop-control-live/desktop/`, on the host's desktop.** A shell
 started from a desktop inherits its session bus, and the program would open a prompt on the user's screen.
 
-Not covered: a real lock screen (a stand-in inhibits remote access, as GNOME's does), a real logout, an unplugged
-screen, and whether the permission survives an app update. The clicks on the permission window follow GNOME 50's
-layout; a newer GNOME may need new coordinates in `test-desktop.mjs`.
+Not covered: a real lock screen (a stand-in inhibits remote access, as GNOME's does), a real logout, a real screen
+unplugged (a virtual one is pulled out), and whether the permission survives an app update. The clicks on the
+permission window follow GNOME 50's layout; a newer GNOME may need new coordinates in `test-desktop.mjs`.
 
 ## Fresh-start build
 Changes to a package, tests, scripts, package.json or the release workflow
