@@ -409,7 +409,7 @@ test('another computer lists the share, connects, and both cards say so', async 
   assert.equal((await laptop.row(office)).used, true)
   assert.equal(await mounted(laptop, 'projects'), true)
   const mount = (await laptop.read('mount-calls')).trim().split(' ')
-  assert.match(mount[0], /^vers=3,tcp,port=(\d+),mountport=\1,noresvport,locallocks,soft,intr,timeo=100,retrans=2,actimeo=3,dumbtimer$/)
+  assert.match(mount[0], /^vers=3,tcp,port=(\d+),mountport=\1,noresvport,locallocks,soft,intr,timeo=100,retrans=2,acregmin=0,acregmax=0,acdirmin=3,acdirmax=3,acrootdirmin=3,acrootdirmax=3,nonegnamecache,dumbtimer$/)
   assert.match(mount[1], /^127\.0\.0\.1:\/[A-Za-z0-9_-]{32}$/)
   assert.equal(mount[2], path.join(laptop.host.root, 'projects'))
   // The storage computer's program is told the account and the door's token before anything else.

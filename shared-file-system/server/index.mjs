@@ -367,7 +367,9 @@ const quoted = (value) => (/^[A-Za-z0-9_./-]+$/.test(value) ? value : `'${value.
 /** Root copies the script first and checks the copy, so changing the file afterwards does not help. */
 export const shownCommand = (host, file, sum) => `sudo sh -c 'd=${host.helperDir}; install -d -m 755 $d && install -m 600 "$1" $d/setup && echo "$2  $d/setup" | sha256sum -c --quiet - && sh $d/setup "$3"' _ ${quoted(file)} ${sum} ${quoted(host.user)}`
 
-const macMountOptions = (port) => `vers=3,tcp,port=${port},mountport=${port},noresvport,locallocks,soft,intr,timeo=100,retrans=2,actimeo=3,dumbtimer`
+// Files, and names that were not found, are not remembered, so that a program that opens a file gets its current text;
+// folders are remembered for 3 s. Asking about a file at every read costs little: the program's door repeats an answer.
+const macMountOptions = (port) => `vers=3,tcp,port=${port},mountport=${port},noresvport,locallocks,soft,intr,timeo=100,retrans=2,acregmin=0,acregmax=0,acdirmin=3,acdirmax=3,acrootdirmin=3,acrootdirmax=3,nonegnamecache,dumbtimer`
 
 function createLocation(host, limits) {
   const { root } = host

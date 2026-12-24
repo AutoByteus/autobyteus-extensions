@@ -175,12 +175,22 @@ sudo rm /etc/sudoers.d/autobyteus-files && sudo rm -r /usr/local/lib/autobyteus-
 **Update, Turn off and Disconnect** end the mount on that computer. A run that was working in the folder there keeps
 the old, dead folder, also after an Update, which shows no warning: stop that run and write to it again.
 
-**Other limits.** Another computer sees a change after a few seconds, and the app's file list does not refresh by
-itself for it. Two saves of one file at once: the last wins; programs that lock between computers need lock files.
-A current Linux (seen on 7.0) can append to a read-only file it has not looked at; saving over one is refused.
-SQLite's WAL mode does not work in the folder. macOS adds `._` files. A shared disk cannot be ejected until sharing
-stops. After AutoByteus crashes on Linux, a program inside the folder can wait up to a minute. A terminal opened before
-the folder is there must be opened again. Over the internet, git and many small files are slow.
+**Saves and changes.**
+
+- A save is on the shared disk within a second. If the storage computer loses power, or the disk is pulled out without
+  ejecting it, saves of the last second can be lost. Before you pull out the disk, stop sharing and eject it.
+- A program gets the current text when it opens a file. When two computers change the same file at the same time, the
+  last save wins, as with two programs on one computer. The list of a folder can show another computer's change up to
+  about 3 seconds late.
+- Letter case follows the shared disk. On a Mac's usual disk `Readme.txt` and `README.txt` are one file, also when a
+  Linux computer makes them: the second save replaces the first.
+
+**Other limits.** The app's file list does not refresh by itself for another computer's change. Programs that lock
+between computers need lock files. A current Linux (seen on 7.0) can append to a read-only file it has not looked at;
+saving over one is refused. SQLite's WAL mode does not work in the folder. macOS adds `._` files. A shared disk cannot
+be ejected until sharing stops. After AutoByteus crashes on Linux, a program inside the folder can wait up to a minute.
+A terminal opened before the folder is there must be opened again. Over the internet, git and many small files are
+slow.
 
 `PROGRAM_SHA256` in `shared-file-system/server/index.mjs` pins each platform's archive of the program release `v0.3.0`.
 Until that release exists the pins are placeholders and an install refuses before downloading anything. A developer's
