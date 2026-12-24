@@ -199,8 +199,8 @@ be ejected until sharing stops. After AutoByteus crashes on Linux, a program ins
 A terminal opened before the folder is there must be opened again. Over the internet, git and many small files are
 slow.
 
-`PROGRAM_SHA256` in `shared-file-system/server/index.mjs` pins each platform's archive of the program release `v0.3.0`.
-Until that release exists the pins are placeholders and an install refuses before downloading anything. A developer's
+`PROGRAM_SHA256` in `shared-file-system/server/index.mjs` pins each platform's archive of the program release `v0.3.0`,
+copied from that release's `SHA256SUMS`; an install refuses an archive that does not match. A developer's
 own build: set `AUTOBYTEUS_FILE_SERVER_PROGRAM_URL` in the node's environment, read at each install, to a folder (an
 `http(s)` URL or a local path) holding the archives and their `SHA256SUMS`, the release's own layout.
 

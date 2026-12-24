@@ -21,10 +21,10 @@ import { gunzipSync } from 'node:zlib'
  */
 export const PROGRAM_VERSION = '0.3.0'
 export const PROGRAM_SHA256 = Object.freeze({
-  'darwin-arm64': 'not released yet',
-  'darwin-x64': 'not released yet',
-  'linux-x64': 'not released yet',
-  'linux-arm64': 'not released yet',
+  'darwin-arm64': '4aa1d01276bd5294bfa727aaf5e6e2db29f45217a6880d086046c31406f04ea3',
+  'darwin-x64': '4b1ded2a59630190b58f242f2c83fb57c287aa213002b774e4b15a70100b79b6',
+  'linux-x64': 'ce4cc283897d1c33877d7a71c8b71aaf69a5bf638486d9fde7677740dfa3f83e',
+  'linux-arm64': 'a42f13bc1ab9e86e1486f5dfed0f3d5b210a5b62b8a4fbd23b579d0db2cec837',
 })
 const RELEASE_URL = `https://github.com/AutoByteus/autobyteus-file-server/releases/download/v${PROGRAM_VERSION}`
 /** An extension developer's own program build: a folder (http(s) URL or local path) with the archives and SHA256SUMS. */
