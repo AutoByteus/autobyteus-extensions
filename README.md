@@ -2,7 +2,7 @@
 
 AutoByteus's extensions: optional capabilities a node installs from Settings → Extensions. This repository holds every
 extension's package (one folder per extension) and the catalog AutoByteus trusts. AutoByteus installs only the
-extensions this catalog lists, signed with AutoByteus's catalog key (the extension contract, versions 1 to 5:
+extensions this catalog lists, signed with AutoByteus's catalog key (the extension contract, versions 1 to 6:
 AutoByteus's `autobyteus-server-ts/docs/modules/extensions.md`).
 
 Rule for every extension: anything valuable lives in the program it downloads or a service AutoByteus runs, never in
@@ -13,7 +13,7 @@ the package here, which is readable on every computer that installs it.
 ```
 <id>/extension.json     its description (contract §1)
 <id>/server/index.mjs   its server part, one self-contained ES module, Node built-ins only (§4)
-<id>/server/*           from contract version 5, more program files that index.mjs starts
+<id>/server/*           from contract version 6, more program files that index.mjs starts
 <id>/ui/index.html      its page; may load classic scripts, stylesheets and images next to it in ui/ (§2, §5)
 catalog.json            the catalog: each entry is an extension.json plus packageUrl and sha256 (§3)
 catalog-public-key.pem  the public half of the catalog signing key (the one AutoByteus builds in)
@@ -26,7 +26,8 @@ scripts/                pack, check-catalog, sign-catalog
 | Tailscale (`private-network-tailscale`) | every node | the AutoByteus Tailscale program (pinned 0.2.0, `AutoByteus/autobyteus-tailscale`): this node joins the owner's tailnet as a machine of its own; `provides: "private-network"` |
 | Your VPN (`private-network-own-vpn`) | every node not in a container | nothing: it uses the VPN this computer is already on (WireGuard, OpenVPN, …); `provides: "private-network"`, `networkKind: "routed"`, contract version 2 |
 | Computer Engine (`computer-engine`) | nodes outside containers on Apple silicon Macs or Linux x86_64 | about 1 GB on Mac or 0.90 GiB on Linux, each file pinned by SHA-256: Lima 2.3.1, the Ubuntu 26.04 cloud image, Docker Engine and CLI 29.10.2; about 4 GB of disk after Install, growing with computers' images to 100 GB at most, freed by Remove; `provides: "computer-engine"`, contract version 4 |
-| Desktop Control (`desktop-control`) | nodes outside containers on Linux x64, for GNOME on Wayland | nothing: it uses what a standard Ubuntu desktop has and names a missing package; `provides: "desktop-control"`, contract version 5 |
+| Shared File System (`shared-file-system`) | Macs and Linux computers not in a container | the AutoByteus file server (pinned 0.3.0, `AutoByteus/autobyteus-file-server`); `provides: "shared-file-system"`, contract version 5 |
+| Desktop Control (`desktop-control`) | nodes outside containers on Linux x64, for GNOME on Wayland | nothing: it uses what a standard Ubuntu desktop has and names a missing package; `provides: "desktop-control"`, contract version 6 |
 
 ### Voice Input
 
@@ -140,9 +141,67 @@ within core's 5 s. An extension developer can set
 platform's pinned file names, each still checked against its pin. `scripts/lib/extension-package.mjs` allows `provides:
 "computer-engine"` only with contract version 4 or higher. Its page lists what it brought and their licences.
 
+### Shared File System (`shared-file-system`): one folder on all the owner's computers
+
+Contract version 5 (autobyteus-834). One computer shares one folder; the owner's other computers use it at the same
+path, `/Volumes/autobyteus-files/<name>`, so agents on any of them work in the same files. The part gets `ctx.ownNodes`
+(the owner's other computers: list, ask, open a stream), `ctx.shortDir` for its sockets and `ctx.sharesChanged`, and
+answers the other computers through `fromOwnNode`; an older AutoByteus shows "Needs a newer AutoByteus".
+`scripts/lib/extension-package.mjs` allows `provides: "shared-file-system"` only with contract version 5 or higher.
+
+The files travel as NFS version 3 between programs on loopback: `autobyteus-file-server share` serves the folder on the
+sharing computer, and `door` on each connecting computer is a loopback port that AutoByteus's stream joins to it. The
+system's own NFS client mounts it. Nothing listens on a network for it. A whole disk, a system folder, a place of keys
+or passwords, and a folder that contains one are never shared (the program's `check` decides). The page's sentences are
+in `ui/words.js`; the part answers codes and values.
+
+**The one administrator step**, once on each computer, when it is first needed:
+
+- macOS: the system's password window makes `/Volumes/autobyteus-files`, the user's and mode 555, so that nothing can be
+  written where nothing is mounted. Mounting itself needs no administrator.
+- Linux: the page shows one command. It makes that folder (root's), a root-owned helper
+  `/usr/local/lib/autobyteus-files/helper` that makes entries and mounts only directly inside the folder, and
+  `/etc/sudoers.d/autobyteus-files`, which lets that one user run that helper. The command checks the script by SHA-256
+  before it runs it.
+
+The node's records are `share.json` (the name, the folder, its disk and a secret, mode 0600) and `connections.json`.
+Turn off unmounts and keeps them. Remove unmounts and deletes them; the files stay where they are, and so does the
+one-time setup. To undo that by hand, after Remove, with nothing shared or connected (`rmdir` refuses a folder that
+still holds anything):
+
+```
+sudo rm -r /Volumes/autobyteus-files/.skills && sudo rmdir /Volumes/autobyteus-files          # macOS and Linux
+sudo rm /etc/sudoers.d/autobyteus-files && sudo rm -r /usr/local/lib/autobyteus-files        # Linux only
+```
+
+**Update, Turn off and Disconnect** end the mount on that computer. A run that was working in the folder there keeps
+the old, dead folder, also after an Update, which shows no warning: stop that run and write to it again.
+
+**Saves and changes.**
+
+- A save is on the shared disk within a second. If the storage computer loses power, or the disk is pulled out without
+  ejecting it, saves of the last second can be lost. Before you pull out the disk, stop sharing and eject it.
+- A program gets the current text when it opens a file. When two computers change the same file at the same time, the
+  last save wins, as with two programs on one computer. The list of a folder can show another computer's change up to
+  about 3 seconds late.
+- Letter case follows the shared disk. On a Mac's usual disk `Readme.txt` and `README.txt` are one file, also when a
+  Linux computer makes them: the second save replaces the first.
+
+**Other limits.** The app's file list does not refresh by itself for another computer's change. Programs that lock
+between computers need lock files. A current Linux (seen on 7.0) can append to a read-only file it has not looked at;
+saving over one is refused. SQLite's WAL mode does not work in the folder. macOS adds `._` files. A shared disk cannot
+be ejected until sharing stops. After AutoByteus crashes on Linux, a program inside the folder can wait up to a minute.
+A terminal opened before the folder is there must be opened again. Over the internet, git and many small files are
+slow.
+
+`PROGRAM_SHA256` in `shared-file-system/server/index.mjs` pins each platform's archive of the program release `v0.3.0`.
+Until that release exists the pins are placeholders and an install refuses before downloading anything. A developer's
+own build: set `AUTOBYTEUS_FILE_SERVER_PROGRAM_URL` in the node's environment, read at each install, to a folder (an
+`http(s)` URL or a local path) holding the archives and their `SHA256SUMS`, the release's own layout.
+
 ### Desktop Control (`desktop-control`): an agent sees and operates the user's desktop
 
-Contract version 5 (autobyteus-60): the role `desktop-control`, and program files under `server/` besides `index.mjs`.
+Contract version 6 (autobyteus-60): the role `desktop-control`, and program files under `server/` besides `index.mjs`.
 AutoByteus core gives the agents that have them six desktop tools and calls the part's `view` and `act`; an older
 AutoByteus shows "Needs a newer AutoByteus". The part never downloads or installs anything.
 
@@ -176,7 +235,9 @@ desktop, Ubuntu 24.04 among them, shows "not supported".
 
 `npm test` (Node 22, no dependencies): the Voice Input, Tailscale and Computer Engine server parts against scripted
 programs (the Computer Engine's with test pins and a scripted `limactl` and `docker`), the Your VPN
-server part and page against a stand-in for core's host network, packing, the catalog check and signing.
+server part and page against a stand-in for core's host network, the Shared File System server part (two computers
+joined in memory over real local sockets, with a scripted file server and system tools; nothing is mounted and no
+password is asked), packing, the catalog check and signing.
 
 The Computer Engine tests check setup and in-place update YAML for both platforms. Linux tests also
 check the exact shares on start and after an access change. For the Mac setup and update files,
@@ -216,7 +277,13 @@ fields (`provides`, `networkKind` and `needsHostNetwork` included) plus `package
 gives each shared folder its mount point (autobyteus-808) is released first; then the package (`computer-engine-v1.0.0`), then its catalog
 entry: its `extension.json` fields (`provides` included) plus `packageUrl` and `sha256` from that release.
 
-**Desktop Control's order** (each step on the founder's word): the AutoByteus app that reads contract version 5
+**Shared File System's order** (each step on the founder's word): the AutoByteus app that reads contract version 5
+(autobyteus-834) is released first; then the program (`AutoByteus/autobyteus-file-server`, `v0.3.0`; the repository
+`autobyteus-nfs` is renamed with it) → fill `PROGRAM_SHA256` from that release's `SHA256SUMS` → release the package
+(`shared-file-system-v1.0.0`) → its catalog entry and the catalog. A package whose `PROGRAM_SHA256` still holds
+placeholders is never released.
+
+**Desktop Control's order** (each step on the founder's word): the AutoByteus app that reads contract version 6
 (autobyteus-60) is released first; then the package (`desktop-control-v1.0.0`), then its catalog entry: its
 `extension.json` fields (`provides` included) plus `packageUrl` and `sha256` from that release.
 

@@ -1,0 +1,140 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Shared File System</title>
+<style>
+*{box-sizing:border-box}
+html,body{margin:0;background:transparent}
+body{font:14px/1.5 ui-sans-serif,system-ui,-apple-system,"Segoe UI",Roboto,"Helvetica Neue",Arial,"Noto Sans",sans-serif;color:#111827;padding:3px;-webkit-font-smoothing:antialiased;overflow-wrap:anywhere}
+[hidden]{display:none!important}
+h3{margin:0;font-size:14px;line-height:20px;font-weight:600}
+p{margin:0}
+.stack{display:flex;flex-direction:column;gap:20px}
+.form{display:flex;flex-direction:column;gap:16px}
+.field{display:flex;flex-direction:column;gap:6px}
+.label{font-size:14px;font-weight:500;color:#374151}
+.hint{font-size:12px;line-height:16px;color:#6b7280}
+.error{font-size:12px;line-height:16px;color:#b91c1c}
+.muted{color:#6b7280}
+.text{max-width:640px}
+.mono,code{font-family:ui-monospace,SFMono-Regular,Menlo,Monaco,Consolas,"Liberation Mono",monospace;font-size:12px;line-height:18px}
+input{font:inherit;font-size:14px;color:#111827;background:#fff;border:1px solid #d1d5db;border-radius:6px;padding:8px 12px;width:100%;min-width:0}
+input.mono{font-size:13px}
+input.invalid{border-color:#fca5a5}
+#name{max-width:240px}
+input:focus{outline:2px solid #3b82f6;outline-offset:-1px}
+button{font:inherit;font-size:14px;font-weight:500;border-radius:6px;padding:8px 16px;cursor:pointer;border:1px solid transparent;transition:background-color .15s;flex-shrink:0}
+button:focus-visible{outline:2px solid #3b82f6;outline-offset:1px}
+button:disabled{cursor:not-allowed;opacity:.6}
+.primary{background:#2563eb;color:#fff}
+.primary:hover:not(:disabled){background:#1d4ed8}
+.secondary{background:#fff;color:#374151;border-color:#d1d5db}
+.secondary:hover:not(:disabled){background:#f9fafb}
+.small{padding:5px 12px}
+.link{background:none;border:0;padding:0;color:#1d4ed8}
+.link:hover:not(:disabled){color:#1e40af;text-decoration:underline}
+.link.quiet{color:#4b5563}
+.link.quiet:hover:not(:disabled){color:#111827}
+.row{display:flex;flex-wrap:wrap;align-items:center;gap:8px}
+.row.wide{gap:16px}
+.spin{display:inline-block;width:14px;height:14px;border-radius:50%;border:2px solid #bfdbfe;border-top-color:#1d4ed8;animation:spin 1s linear infinite;vertical-align:-2px;flex-shrink:0}
+@keyframes spin{to{transform:rotate(360deg)}}
+@media (prefers-reduced-motion: reduce){.spin{animation:none;border-top-color:#bfdbfe;border-right-color:#1d4ed8}}
+.divider{height:1px;background:#e5e7eb;border:0;margin:0}
+/* A path breaks between its folders; only a folder name longer than the line breaks inside. A path or the command
+   copied by hand keeps every space. */
+.seg{display:inline-block;max-width:100%;overflow-wrap:anywhere;white-space:pre-wrap}
+
+/* others' shares */
+.shares{list-style:none;margin:8px 0 0;padding:0;border:1px solid #e5e7eb;border-radius:8px}
+.shares>li+li{border-top:1px solid #e5e7eb}
+.share{display:flex;align-items:flex-start;gap:12px;padding:12px 14px}
+.share .main{flex:1;min-width:0;display:flex;flex-direction:column;gap:2px}
+.share .title{font-weight:600}
+.share .sub{font-size:12px;line-height:16px;color:#6b7280}
+.share .path{color:#374151}
+.share .failed{margin-top:2px;max-width:640px}
+.share .acts{display:flex;align-items:center;gap:16px;flex-shrink:0;min-height:30px}
+.extra{padding:0 14px 12px;display:flex;flex-direction:column;gap:8px}
+.pill{display:inline-flex;align-items:center;gap:6px;border-radius:9999px;padding:1px 8px;font-size:12px;line-height:18px;font-weight:500;vertical-align:1px;margin-left:8px}
+.pill:before{content:"";width:6px;height:6px;border-radius:50%;background:currentColor}
+.pill.ok{background:#ecfdf5;color:#047857}
+.pill.warn{background:#fffbeb;color:#b45309}
+.pill.off{background:#f3f4f6;color:#4b5563}
+.none{margin-top:4px;max-width:640px;display:flex;flex-direction:column;gap:4px}
+
+/* boxes: the one step and the questions; amber warnings */
+.box{display:flex;flex-direction:column;gap:8px;padding:12px 14px;border-radius:8px;background:#f9fafb;border:1px solid #e5e7eb;color:#374151}
+.box b{color:#111827}
+.box .error{font-size:14px;line-height:20px}
+.alert{padding:12px 14px;border-radius:8px;background:#fffbeb;border:1px solid #fde68a;color:#78350f;max-width:640px}
+.cmd{display:flex;align-items:center;gap:8px;border:1px solid #e5e7eb;background:#fff;border-radius:8px;padding:6px 6px 6px 12px}
+.cmd code{flex:1;min-width:0;overflow-x:auto;white-space:pre;font-size:13px;line-height:24px;color:#1f2937}
+.spinning{display:flex;align-items:center;gap:8px}
+
+/* this computer's share */
+.pick{display:flex;gap:8px;max-width:560px}
+.pick input{flex:1}
+.pick button{padding:7px 14px}
+.disks{display:flex;flex-wrap:wrap;gap:6px}
+.disks:empty{display:none}
+.disk{font-size:12px;line-height:16px;padding:4px 10px;border-radius:9999px;border:1px solid #e5e7eb;background:#fff;color:#374151;font-weight:400}
+.disk:hover{background:#f9fafb;border-color:#d1d5db}
+.disk b{font-weight:500;color:#111827}
+#progress{margin-top:8px}
+#progress:empty{display:none}
+.details{display:flex;flex-direction:column;gap:12px;margin-top:8px}
+.facts{display:grid;grid-template-columns:max-content minmax(0,1fr);gap:4px 16px;margin:0}
+.facts dt{color:#6b7280}
+.facts dd{margin:0;min-width:0;overflow-wrap:anywhere}
+.facts dd.strong{font-weight:600}
+.notes{max-width:640px}
+
+@media (max-width: 560px){
+  .share{flex-direction:column;gap:8px}
+  .share .acts{min-height:0}
+  .share .acts:empty{display:none}
+  .facts{grid-template-columns:minmax(0,1fr);gap:0}
+  .facts dt{font-size:12px;line-height:16px}
+  .facts dd+dt{margin-top:8px}
+  #name-msg{min-height:32px}
+}
+</style>
+</head>
+<body>
+<p id="off" class="muted"><span class="spin"></span></p>
+<div id="main" class="stack" hidden>
+  <section id="others"></section>
+  <hr class="divider">
+  <section id="mine">
+    <h3 id="mine-title"></h3>
+    <div id="progress"></div>
+    <div id="form" class="form" style="margin-top:16px" hidden>
+      <div class="field">
+        <label class="label" for="name" data-t="name"></label>
+        <input id="name" placeholder="projects" autocomplete="off" autocapitalize="off" spellcheck="false" aria-describedby="name-msg">
+        <p id="name-msg" class="hint" role="status"></p>
+      </div>
+      <div class="field">
+        <label class="label" for="folder" data-t="folder"></label>
+        <div class="pick">
+          <input id="folder" class="mono" autocomplete="off" autocapitalize="off" spellcheck="false" aria-describedby="folder-msg">
+          <button type="button" id="browse" class="secondary" data-act="browse" data-t="browse" hidden></button>
+        </div>
+        <div class="disks" id="disks"></div>
+        <p id="folder-msg" class="hint" role="status"></p>
+      </div>
+      <p id="share-failed" class="error text" role="status" hidden></p>
+      <div><button type="button" id="share" class="primary" data-act="share"></button></div>
+    </div>
+    <div id="details"></div>
+  </section>
+  <hr class="divider">
+  <p class="hint notes" data-t="note"></p>
+</div>
+<script src="words.js"></script>
+<script src="page.js"></script>
+</body>
+</html>

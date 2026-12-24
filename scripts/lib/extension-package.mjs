@@ -1,4 +1,4 @@
-// The extension package layout and description rules (AutoByteus extension contract, versions 1 to 5, §1 and §2).
+// The extension package layout and description rules (AutoByteus extension contract, versions 1 to 6, §1 and §2).
 import fs from 'node:fs/promises'
 import path from 'node:path'
 
@@ -25,10 +25,12 @@ export function checkDescription(description, where) {
   }
   // A role a node fills (autobyteus-661); `computer-engine` needs contract version 4 (autobyteus-808: `start`'s folders
   // carry `mountPoint`), so an older AutoByteus, which would send the broad roots, shows "Needs a newer AutoByteus".
-  // `desktop-control` needs contract version 5 (autobyteus-60): an older AutoByteus would show it on with no tools.
+  // `shared-file-system` needs contract version 5 (autobyteus-834: streams between the owner's nodes).
+  // `desktop-control` needs contract version 6 (autobyteus-60): an AutoByteus at 5 would show it on with no tools.
   if (description?.provides !== undefined && !(description.provides === 'private-network'
     || (description.provides === 'computer-engine' && description.contractVersion >= 4)
-    || (description.provides === 'desktop-control' && description.contractVersion >= 5))) {
+    || (description.provides === 'shared-file-system' && description.contractVersion >= 5)
+    || (description.provides === 'desktop-control' && description.contractVersion >= 6))) {
     problems.push('provides')
   }
   if (problems.length) throw new Error(`${where}: invalid ${problems.join(', ')}`)
@@ -40,7 +42,7 @@ export const canonicalDescription = (value) => JSON.stringify(DESCRIPTION_FIELDS
 
 /**
  * Every file of an extension folder that goes into its package: extension.json, server/index.mjs, ui/**. From contract
- * version 5 the package holds all of server/**: the program files that server/index.mjs starts.
+ * version 6 the package holds all of server/**: the program files that server/index.mjs starts.
  */
 export async function packageFiles(folder) {
   const description = await fs.readFile(path.join(folder, 'extension.json'))
@@ -53,7 +55,7 @@ export async function packageFiles(folder) {
       else if (entry.isFile()) files.push({ name, data: await fs.readFile(path.join(folder, name)) })
     }
   }
-  if (JSON.parse(description).contractVersion >= 5) await walk('server')
+  if (JSON.parse(description).contractVersion >= 6) await walk('server')
   else files.push({ name: 'server/index.mjs', data: await fs.readFile(path.join(folder, 'server', 'index.mjs')) })
   await walk('ui')
   for (const needed of ['server/index.mjs', 'ui/index.html']) {

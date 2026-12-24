@@ -3,7 +3,7 @@
   "name": "Desktop Control",
   "description": "Let an agent look at this computer's screen, click and type for you, once you have allowed it in your desktop's own window. For GNOME on Wayland, such as the standard Ubuntu desktop. Nothing to download.",
   "version": "1.0.0",
-  "contractVersion": 5,
+  "contractVersion": 6,
   "offeredOn": "every-node",
   "provides": "desktop-control",
   "platforms": [
