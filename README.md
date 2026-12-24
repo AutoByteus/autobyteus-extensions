@@ -150,7 +150,8 @@ AutoByteus shows "Needs a newer AutoByteus". The part never downloads or install
 `server/desktop_session.py` (with `desktop_bus.py` and `desktop_clipboard.py`) is started with the system's
 `/usr/bin/python3 -I -B` and speaks only the desktop's portals (RemoteDesktop, ScreenCast, Clipboard) and its
 permission store; its header lists the messages between the two. It needs `python3-gi`, `gir1.2-gstreamer-1.0`,
-`gstreamer1.0-pipewire`, `gstreamer1.0-plugins-base` and `xdg-desktop-portal-gnome`; a standard Ubuntu desktop has them.
+`gstreamer1.0-pipewire`, `gstreamer1.0-plugins-base`, `gir1.2-gdkpixbuf-2.0` and `xdg-desktop-portal-gnome`; a standard
+Ubuntu desktop has them.
 
 - **Permission.** The user answers GNOME's own window once. The part keeps the desktop's restore token in
   `ctx.dir/permission.json` (mode 0600). Forget permission and Remove delete it from the desktop's store too.

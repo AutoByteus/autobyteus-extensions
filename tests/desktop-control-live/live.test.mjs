@@ -50,6 +50,14 @@ describe('the test desktop, 1280x800', () => {
     await until(() => desktop.store().includes('@as []'), 5_000) // every useless permission was deleted
   })
 
+  test('a part that is really missing is named, with its command', { timeout: 60_000 }, async () => {
+    const without = await desktop.part({}, { GST_PLUGIN_SYSTEM_PATH_1_0: '/nowhere', GST_REGISTRY_1_0: '/tmp/without-plugins.bin' })
+    const status = await desktop.page(without)
+    assert.deepEqual([status.state, status.missing, status.command],
+      ['needs', ['gstreamer1.0-pipewire', 'gstreamer1.0-plugins-base'], 'sudo apt install gstreamer1.0-pipewire gstreamer1.0-plugins-base'])
+    await without.stop(desktop.ctx)
+  })
+
   test('allowed once, an agent looks and clicks, and the pictures are its own files', { timeout: 120_000 }, async () => {
     await desktop.allow(part)
     assert.equal(fs.statSync(path.join(desktop.ctx.dir, 'permission.json')).mode & 0o777, 0o600)
@@ -68,6 +76,17 @@ describe('the test desktop, 1280x800', () => {
     const { got } = await desktop.reaching(() => desktop.act(part, { type: 'drag', x: 300, y: 316, toX: 900, toY: 350 }))
     const drag = got.find((event) => event.event === 'drag')
     assert.deepEqual([Math.round(drag.dx), Math.round(drag.dy)], [600, 34])
+  })
+
+  test('the first click of a new session counts, once', { timeout: 90_000 }, async () => {
+    for (let round = 0; round < 3; round += 1) {
+      await part.stop(desktop.ctx)
+      part = await desktop.part()
+      assert.equal(desktop.sessions(), 0)
+      const { answer, got } = await desktop.reaching(() => desktop.act(part, click(...BUTTON)))
+      assert.equal(answer.outcome, 'done')
+      assert.deepEqual(got.filter((event) => event.event === 'press').map((event) => [event.button, event.count]), [[1, 1]])
+    }
   })
 
   test('typed text arrives exactly, twice in a row, and the clipboard is put back', { timeout: 120_000 }, async () => {
@@ -167,13 +186,19 @@ describe('the test desktop, 1280x800', () => {
     await short.stop(desktop.ctx)
   })
 
-  test('Forget deletes exactly this permission, and Allow asks again', { timeout: 90_000 }, async () => {
+  test('Forget deletes exactly this permission: a copy of it is of no use, and Allow asks again', { timeout: 90_000 }, async () => {
     part = await desktop.part()
-    const { restoreToken } = desktop.record()
+    const copy = desktop.record()
+    const { restoreToken } = copy
     assert.ok(desktop.store().includes(restoreToken))
     await part.actions.forget(desktop.ctx)
     assert.equal(desktop.record(), null)
     assert.ok(!desktop.store().includes(restoreToken))
+    fs.writeFileSync(path.join(desktop.ctx.dir, 'permission.json'), JSON.stringify(copy))
+    await part.stop(desktop.ctx)
+    part = await desktop.part()
+    assert.equal(refusal(await desktop.view(part)), 'not_allowed')
+    assert.deepEqual([(await desktop.page(part)).notice, desktop.record()], [{ kind: 'permissionGone' }, null])
     await part.actions.allow(desktop.ctx)
     await desktop.answer(part, 'cancel')
     assert.deepEqual((await desktop.page(part)).notice, { kind: 'cancelled' })

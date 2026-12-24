@@ -58,10 +58,11 @@ export const testDesktop = async ({ screen = [1280, 800] } = {}) => {
   const parts = []
   const desktop = {
     ctx, logs, sh,
-    /** The real server part, its session program in the container. */
-    async part(limits = {}) {
+    /** The real server part, its session program in the container, with `variables` in the program's environment. */
+    async part(limits = {}, variables = {}) {
+      const added = Object.entries(variables).flatMap(([key, value]) => ['-e', `${key}=${value}`])
       const made = createPart({
-        command: ['docker', 'exec', '-i', ...IN_DESKTOP, name, '/usr/bin/python3', '-I', '-B', '/ext/desktop_session.py'],
+        command: ['docker', 'exec', '-i', ...IN_DESKTOP, ...added, name, '/usr/bin/python3', '-I', '-B', '/ext/desktop_session.py'],
         env: { PATH: process.env.PATH, HOME: process.env.HOME, XDG_SESSION_TYPE: 'wayland', XDG_CURRENT_DESKTOP: 'GNOME', DBUS_SESSION_BUS_ADDRESS: 'the-containers' },
         osRelease: () => 'ID=ubuntu\n', limits: { ...LIMITS, ...limits },
       })
