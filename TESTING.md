@@ -27,15 +27,21 @@ node --test --test-concurrency=1 tests/desktop-control-live/live.test.mjs
 
 Run them when a file under `desktop-control/server/` changes. The first run builds the image `desktop-control-live`
 (about 1.6 GB, several minutes): a headless GNOME Shell on Wayland with its portals. The permission window the tests
-answer is that desktop's own.
-After a change to its `Dockerfile`, remove the image (`docker image rm desktop-control-live`) so it is built again.
+answer is that desktop's own. The container's cgroups are writable (`--security-opt writable-cgroups=true`, tried with
+Docker 29.8.1), so that a case can start the session program in a scope of its own, as a desktop or a service manager
+does. After a change to its `Dockerfile`, remove the image (`docker image rm desktop-control-live`) so it is built
+again.
+
+A test never writes into the real applications folder: every part it makes gets `XDG_DATA_HOME` (the live tests also
+show that folder to the test desktop as the test user's applications).
 
 **Never run the session program, or a helper in `tests/desktop-control-live/desktop/`, on the host's desktop.** A shell
 started from a desktop inherits its session bus, and the program would open a prompt on the user's screen.
 
 Not covered: a real lock screen (a stand-in inhibits remote access, as GNOME's does), a real logout, a real screen
-unplugged (a virtual one is pulled out), and whether the permission survives an app update. The clicks on the
-permission window follow GNOME 50's layout; a newer GNOME may need new coordinates in `test-desktop.mjs`.
+unplugged (a virtual one is pulled out), and whether the permission survives a real app update, log out or reboot (the
+live tests only start the program in different scopes). The clicks on the permission window follow GNOME 50's layout;
+a newer GNOME may need new coordinates in `test-desktop.mjs`.
 
 ## Fresh-start build
 Changes to a package, tests, scripts, package.json or the release workflow

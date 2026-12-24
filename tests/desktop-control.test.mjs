@@ -55,6 +55,70 @@ const LIMITS = { answerMs: 5_000, allowPromptSeconds: 120, toolPromptSeconds: 1,
 const A = { id: 'run-a', agentName: 'Computer Use Operator' }
 const B = { id: 'run-b', agentName: null }
 const CLICK = { type: 'click', x: 10, y: 20, button: 'left', count: 1 }
+const APP_ID = 'com.autobyteus.DesktopControl'
+const APP_FILE = '[Desktop Entry]\nType=Application\nName=AutoByteus Desktop Control\nNoDisplay=true\n'
+const NOT_ACCEPTED = 'the desktop did not accept the name of this program'
+
+// A stand-in for PyGObject, for the real program's "check": a portal that answers with these interfaces' versions.
+// The names given after the program's folder are absent.
+const STAND_IN_GI = `
+import sys
+
+VERSIONS = {'org.freedesktop.portal.RemoteDesktop': 2, 'org.freedesktop.portal.Clipboard': 1,
+            'org.freedesktop.host.portal.Registry': 1}
+for absent in sys.argv[3:]:
+    del VERSIONS[absent]
+
+class GLib:
+    class Error(Exception):
+        pass
+
+    @staticmethod
+    def Variant(_signature, values):
+        return values
+
+class Reply:
+    def __init__(self, value):
+        self.value = value
+
+    def unpack(self):
+        return (self.value,)
+
+class Bus:
+    def call_sync(self, _name, _path, _interface, _method, asked, *_rest):
+        if asked[0] not in VERSIONS:
+            raise GLib.Error()
+        return Reply(VERSIONS[asked[0]])
+
+class Gio:
+    class BusType:
+        SESSION = None
+
+    class DBusCallFlags:
+        NONE = None
+
+    @staticmethod
+    def bus_get_sync(*_):
+        return Bus()
+
+class Gst:
+    @staticmethod
+    def init(_):
+        pass
+
+    class ElementFactory:
+        @staticmethod
+        def find(_):
+            return True
+
+GdkPixbuf = None
+`
+const RUN_WITH_STAND_IN = `
+import sys
+sys.path[:0] = [sys.argv[1], sys.argv[2]]
+import desktop_session
+desktop_session.main()
+`
 
 let root, program, n = 0, part, ctx, logs, parts
 
@@ -72,10 +136,17 @@ const record = () => {
 const pictures = () => {
   try { return fsSync.readdirSync(path.join(ctx.dir, 'pictures')) } catch { return [] }
 }
+// The user's data folder of each case: the app file never goes into the real one.
+const dataHome = () => path.join(root, `case-${n}`, 'share')
+const appFile = () => path.join(dataHome(), 'applications', `${APP_ID}.desktop`)
+const appFileText = () => {
+  try { return fsSync.readFileSync(appFile(), 'utf8') } catch { return null }
+}
 const make = (over = {}) => {
   const made = createPart({
-    command: [process.execPath, program, scenarioFile()], env: DESKTOP, osRelease: () => 'ID=ubuntu\nID_LIKE=debian\n',
+    command: [process.execPath, program, scenarioFile()], osRelease: () => 'ID=ubuntu\nID_LIKE=debian\n',
     ...over, limits: { ...LIMITS, ...over.limits },
+    env: { HOME: path.join(root, `case-${n}`, 'home'), XDG_DATA_HOME: dataHome(), ...(over.env ?? DESKTOP) },
   })
   parts.push(made)
   return made
@@ -206,7 +277,7 @@ test('Allow opens the window for two minutes, stores the token for the user alon
   assert.deepEqual(record(), { restoreToken: 'token-allow', stopped: false })
   assert.equal((await fs.stat(path.join(ctx.dir, 'permission.json'))).mode & 0o777, 0o600)
   await until(() => jobs('end').length === 1)
-  assert.deepEqual(jobs('session'), [{ do: 'session', restoreToken: null, promptSeconds: 120 }])
+  assert.deepEqual(jobs('session'), [{ do: 'session', appId: APP_ID, restoreToken: null, promptSeconds: 120 }])
   assert.deepEqual(await part.status(ctx), { ready: true, message: 'Allowed.' })
 })
 
@@ -249,7 +320,7 @@ test('a look: one session with the stored permission and no waiting window; the 
   assert.equal(path.dirname(looked.picture.path), path.join(ctx.dir, 'pictures'))
   assert.equal((await fs.stat(path.dirname(looked.picture.path))).mode & 0o777, 0o700)
   assert.deepEqual(await act(), { outcome: 'done' })
-  assert.deepEqual(jobs('session'), [{ do: 'session', restoreToken: 'token-first', promptSeconds: 1 }])
+  assert.deepEqual(jobs('session'), [{ do: 'session', appId: APP_ID, restoreToken: 'token-first', promptSeconds: 1 }])
   assert.deepEqual(record(), { restoreToken: 'token-second', stopped: false })
   assert.deepEqual(jobs('act')[0].action, CLICK)
   assert.equal((await page()).inUse, true)
@@ -396,6 +467,7 @@ test('Forget deletes the permission from the desktop and from the node', async (
   assert.deepEqual([after.state, after.inUse, after.notice], ['notAllowed', false, null])
   assert.equal(record(), null)
   assert.deepEqual(jobs('forget'), [{ do: 'forget', restoreToken: 'token-next' }]) // the start's new one
+  assert.equal(appFileText(), APP_FILE) // the next Allow needs it as this one did
 })
 
 test('Forget still deletes the record when the desktop does not answer, and the log says so', async () => {
@@ -417,18 +489,82 @@ test('turned off during a call: the call fails, pictures are deleted, the permis
   await running
   assert.deepEqual(pictures(), [])
   assert.ok(record())
+  assert.equal(appFileText(), APP_FILE)
   assert.deepEqual(jobs('forget'), [])
   await assert.rejects(view(), { message: TEXT.off })
   assert.deepEqual(await part.status(ctx), { ready: false, message: '' })
 })
 
-test('removed, also while off: the permission is deleted from the desktop and from the node', async () => {
+test('removed, also while off: the permission and the app file are deleted, the permission from the desktop too', async () => {
+  await fs.mkdir(path.dirname(appFile()), { recursive: true })
+  await fs.writeFile(appFile(), APP_FILE)
   await fs.mkdir(ctx.dir, { recursive: true })
   await fs.writeFile(path.join(ctx.dir, 'permission.json'), JSON.stringify({ restoreToken: 'token-first', stopped: true }))
   part = make()
   await part.stop(ctx, { removing: true }) // a freshly loaded part that was never started
   assert.equal(record(), null)
+  assert.equal(appFileText(), null)
   assert.deepEqual(jobs('forget'), [{ do: 'forget', restoreToken: 'token-first' }])
+})
+
+test('every session has the app file of its name: written when it is missing or different, else left alone', async () => {
+  script({ sessions: [{ first: { event: 'started', restoreToken: 'token-allow' } }] })
+  part = make()
+  await part.start(ctx)
+  assert.equal(appFileText(), null) // a check needs no name
+  await part.actions.allow(ctx)
+  assert.equal(appFileText(), APP_FILE) // before the program that opens the window
+  await until(() => record())
+  for (const change of [() => fs.rm(appFile()), () => fs.writeFile(appFile(), '[Desktop Entry]\nName=Changed\n')]) {
+    await change()
+    await view()
+    assert.equal(appFileText(), APP_FILE)
+    await part.stop(ctx)
+    await part.start(ctx)
+  }
+  const written = (await fs.stat(appFile())).ino
+  await view()
+  assert.equal((await fs.stat(appFile())).ino, written)
+  assert.deepEqual(await fs.readdir(path.dirname(appFile())), [`${APP_ID}.desktop`])
+})
+
+test('without XDG_DATA_HOME the app file is under the home folder', async () => {
+  await allowed({}, { env: { ...DESKTOP, XDG_DATA_HOME: undefined } })
+  await view()
+  const file = path.join(root, `case-${n}`, 'home', '.local', 'share', 'applications', `${APP_ID}.desktop`)
+  assert.equal(await fs.readFile(file, 'utf8'), APP_FILE)
+  assert.equal(appFileText(), null)
+})
+
+test('an app file that cannot be written: no session under another name, and the permission stays', async () => {
+  await fs.writeFile(dataHome(), 'a file where the folder should be')
+  await allowed()
+  await assert.rejects(view(), { message: NOT_ACCEPTED })
+  await assert.rejects(act(), { message: NOT_ACCEPTED })
+  assert.deepEqual(jobs('session'), [])
+  assert.deepEqual([(await page()).state, (await page()).inUse, record().restoreToken], ['allowed', false, 'token-first'])
+  assert.ok(logs.includes('app file: not written (ENOTDIR)'))
+  await assert.rejects(view(B), { message: NOT_ACCEPTED }) // nobody holds the desktop meanwhile
+
+  await part.actions.forget(ctx)
+  const answered = await part.actions.allow(ctx)
+  assert.deepEqual([answered.state, answered.notice], ['notAllowed', { kind: 'failed' }])
+  assert.deepEqual(jobs('session'), [])
+})
+
+test('a portal without the app registry is too old for it', { skip: process.platform !== 'linux' && 'runs /usr/bin/python3' }, async () => {
+  const standIn = path.join(root, `case-${n}`, 'stand-in')
+  await fs.mkdir(path.join(standIn, 'gi'), { recursive: true })
+  await fs.writeFile(path.join(standIn, 'gi', '__init__.py'), 'def require_version(*_):\n    pass\n')
+  await fs.writeFile(path.join(standIn, 'gi', 'repository.py'), STAND_IN_GI)
+  await fs.writeFile(path.join(standIn, 'run.py'), RUN_WITH_STAND_IN)
+  const command = ['/usr/bin/python3', '-I', '-B', path.join(standIn, 'run.py'), standIn, path.resolve('desktop-control/server')]
+  for (const [absent, state] of [[[], 'notAllowed'], [['org.freedesktop.host.portal.Registry'], 'notSupported']]) {
+    part = make({ command: [...command, ...absent] })
+    await part.start(ctx)
+    assert.equal((await page()).state, state)
+    assert.ok(!logs.some((line) => line.startsWith('check:')), logs.join('\n'))
+  }
 })
 
 test('pictures are deleted after their time, and all of them at start', async () => {

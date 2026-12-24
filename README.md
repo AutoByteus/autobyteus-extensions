@@ -151,10 +151,17 @@ AutoByteus shows "Needs a newer AutoByteus". The part never downloads or install
 `/usr/bin/python3 -I -B` and speaks only the desktop's portals (RemoteDesktop, ScreenCast, Clipboard) and its
 permission store; its header lists the messages between the two. It needs `python3-gi`, `gir1.2-gstreamer-1.0`,
 `gstreamer1.0-pipewire`, `gstreamer1.0-plugins-base`, `gir1.2-gdkpixbuf-2.0` and `xdg-desktop-portal-gnome`; a standard
-Ubuntu desktop has them.
+Ubuntu desktop has them. It also needs `xdg-desktop-portal` 1.19.4 or newer, the first with the app registry: an older
+desktop, Ubuntu 24.04 among them, shows "not supported".
 
 - **Permission.** The user answers GNOME's own window once. The part keeps the desktop's restore token in
   `ctx.dir/permission.json` (mode 0600). Forget permission and Remove delete it from the desktop's store too.
+- **App id.** The desktop keeps the permission under an app id, which it would otherwise take from whatever started the
+  node. The session program registers `com.autobyteus.DesktopControl` instead, so that a node started another way, or
+  updated, does not have to ask again. The desktop accepts the id only while its app file is there, so the part writes
+  `~/.local/share/applications/com.autobyteus.DesktopControl.desktop` (under `XDG_DATA_HOME` when that is set) before
+  every session: its one file outside `ctx.dir`, hidden from the app menu and deleted on Remove. If it cannot be written
+  or the id is refused, the call fails and the permission stays.
 - **Use.** One run at a time. A session ends after 2 minutes without a call, and when the screen locks. The stop sign in
   GNOME's top bar and the card's Stop both stop control until the user presses Resume, also across restarts.
   Before an action sends anything, the shared screen is read once: if it has changed (size, scale, orientation) or is

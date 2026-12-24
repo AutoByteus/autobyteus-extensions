@@ -324,3 +324,73 @@ describe('two screens, the second one shared', () => {
     assert.deepEqual((await desktop.page(part)).notice, { kind: 'screenGone' })
   })
 })
+
+// The desktop keeps a permission under an app id. Without a name of its own the program would be known by whatever
+// started the node, and a node started another way would have to ask again.
+describe('the app id: the desktop knows the program by one name', () => {
+  let desktop
+  before(async () => { desktop = await testDesktop() }, { timeout: 45 * 60_000 })
+  after(async () => { await desktop?.remove() })
+
+  const allowedPart = async (options = {}) => {
+    const part = await desktop.part({}, {}, options)
+    if ((await desktop.page(part)).state !== 'allowed') await desktop.allow(part) // the first case, or one run alone
+    return part
+  }
+  /** One look in a session of its own: the part is stopped again, so that nothing is held. */
+  const looks = async (options = {}) => {
+    const part = await desktop.part({}, {}, options)
+    const answer = await desktop.view(part)
+    await part.stop(desktop.ctx)
+    await desktop.noSessions()
+    return answer.reason ?? answer.outcome
+  }
+
+  test('allowed in one scope, used in another and in none', { timeout: 180_000 }, async () => {
+    const part = await allowedPart({ scope: 'autobyteus' })
+    await part.stop(desktop.ctx)
+    await desktop.noSessions()
+    assert.equal(await looks({ scope: 'other' }), 'done')
+    assert.equal(await looks(), 'done')
+    assert.equal(await looks({ scope: 'autobyteus' }), 'done')
+    assert.deepEqual(desktop.grantedTo(desktop.record().restoreToken), ['com.autobyteus.DesktopControl'])
+  })
+
+  test('the app file deleted, as another node removing the extension does: a held session goes on, the next writes it again', { timeout: 120_000 }, async () => {
+    const part = await allowedPart()
+    await desktop.view(part)
+    fs.rmSync(desktop.appFile)
+    await sleep(2_000) // the desktop has seen that it is gone
+    assert.equal((await desktop.view(part)).outcome, 'done')
+    assert.ok(!fs.existsSync(desktop.appFile))
+    await part.stop(desktop.ctx)
+    await desktop.noSessions()
+    assert.equal(await looks(), 'done')
+    assert.match(fs.readFileSync(desktop.appFile, 'utf8'), /Name=AutoByteus Desktop Control/)
+  })
+
+  test('a name the desktop does not accept: the call fails and the permission stays', { timeout: 120_000 }, async () => {
+    await (await allowedPart()).stop(desktop.ctx)
+    const token = desktop.record().restoreToken
+    fs.rmSync(desktop.appFile)
+    await sleep(2_000)
+    // This part's app file goes where the desktop does not look.
+    const unseen = await desktop.part({}, {}, { dataHome: path.join(desktop.root, 'unseen') })
+    await assert.rejects(desktop.view(unseen), { message: 'the desktop did not accept the name of this program' })
+    assert.equal((await desktop.page(unseen)).state, 'allowed')
+    assert.equal(desktop.record().restoreToken, token)
+    assert.ok(desktop.store().includes(token))
+    await unseen.stop(desktop.ctx)
+    assert.equal(await looks(), 'done') // without asking again
+  })
+
+  test('Off keeps the app file, Remove deletes it', { timeout: 120_000 }, async () => {
+    const part = await allowedPart()
+    await desktop.view(part)
+    await part.stop(desktop.ctx)
+    assert.ok(fs.existsSync(desktop.appFile))
+    await part.stop(desktop.ctx, { removing: true })
+    assert.ok(!fs.existsSync(desktop.appFile))
+    assert.equal(desktop.record(), null)
+  })
+})

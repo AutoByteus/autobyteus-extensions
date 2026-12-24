@@ -4,6 +4,7 @@
 // run with /usr/bin/python3; its header holds the messages). This file decides, in sections:
 //
 //   Permission      ctx.dir/permission.json: the remembered permission, and whether the user stopped control
+//   App identity    the app id the desktop keeps the permission under, and its app file in the user's applications
 //   Pictures        ctx.dir/pictures/: what each look showed; deleted after 24 hours, at start and at stop
 //   DesktopProgram  runs the session program and holds every time limit
 //   Control         the state, who holds the desktop, when a session starts and ends, every refusal and its text
@@ -12,6 +13,7 @@
 import { spawn } from 'node:child_process'
 import { randomUUID } from 'node:crypto'
 import fs from 'node:fs'
+import os from 'node:os'
 import path from 'node:path'
 import { createInterface } from 'node:readline'
 import { fileURLToPath } from 'node:url'
@@ -32,7 +34,7 @@ export const LIMITS = Object.freeze({
 /** What an agent is told. */
 export const TEXT = Object.freeze({
   needs: 'Desktop Control is missing a system package. Ask the user to open Settings → Extensions → Desktop Control and follow what it says there.',
-  notSupported: 'Desktop Control does not work on this desktop. It needs GNOME with Wayland.',
+  notSupported: 'Desktop Control does not work on this desktop: it is not GNOME on Wayland, or it is too old.',
   notAllowed: 'The user has not allowed Desktop Control. Ask them to press Allow control in Settings → Extensions → Desktop Control, and then try again.',
   asking: "The user is answering the desktop's permission window. Wait until they have answered, then try again.",
   stopped: 'The user stopped Desktop Control. Ask them to press Resume in Settings → Extensions → Desktop Control. Do not try again before that.',
@@ -155,6 +157,33 @@ const writePermission = (ctx, record) => {
 }
 
 const deletePermission = (ctx) => fs.rmSync(permissionFile(ctx), { force: true })
+
+// ── App identity ─────────────────────────────────────────────────────────────────────────────────────────────────
+
+// Without a name of its own the program would be known to the desktop by whatever started the node. The session
+// program registers this one, which the desktop accepts only while the app file is there.
+const APP_ID = 'com.autobyteus.DesktopControl'
+const APP_FILE = '[Desktop Entry]\nType=Application\nName=AutoByteus Desktop Control\nNoDisplay=true\n'
+const NAME_NOT_ACCEPTED = 'the desktop did not accept the name of this program' // also said by the session program
+
+const appFile = (env) => path.join(env.XDG_DATA_HOME || path.join(env.HOME || os.homedir(), '.local', 'share'),
+  'applications', `${APP_ID}.desktop`)
+
+/** Writes the app file when it is missing or different. */
+const ensureAppFile = (env) => {
+  const file = appFile(env)
+  try {
+    if (fs.readFileSync(file, 'utf8') === APP_FILE) return
+  } catch {
+    // missing or unreadable: written below
+  }
+  fs.mkdirSync(path.dirname(file), { recursive: true })
+  const written = `${file}.${randomUUID()}.tmp`
+  fs.writeFileSync(written, APP_FILE, { mode: 0o644 })
+  fs.renameSync(written, file)
+}
+
+const deleteAppFile = (env) => fs.rmSync(appFile(env), { force: true })
 
 // ── Pictures ─────────────────────────────────────────────────────────────────────────────────────────────────────
 
@@ -298,14 +327,20 @@ class Control {
     ctx.log(`start: ${this.#state()}${missing.length ? ` (missing ${missing.join(' ')})` : ''}`)
   }
 
-  /** Ends everything at once, and fits the node's 5 s. Removing also forgets the permission. */
+  /** Ends everything at once, and fits the node's 5 s. Removing also forgets the permission and the app file. */
   async stop(ctx, { removing = false } = {}) {
     this.#running = false
     clearInterval(this.#sweeper)
     this.#endAsking()
     this.#endUse('off')
     deleteAllPictures(ctx)
-    if (removing) await this.#discard(ctx, readPermission(ctx)?.restoreToken)
+    if (!removing) return
+    await this.#discard(ctx, readPermission(ctx)?.restoreToken)
+    try {
+      deleteAppFile(this.#deps.env)
+    } catch (error) {
+      ctx.log(`remove: the app file could not be deleted (${error.code})`)
+    }
   }
 
   // The card
@@ -352,7 +387,11 @@ class Control {
     if (this.#state() === 'notAllowed') {
       const { allowPromptSeconds, answerMs } = this.#deps.limits
       this.#notice = null
-      const program = this.#run({ do: 'session', restoreToken: null, promptSeconds: allowPromptSeconds })
+      const program = this.#startSession(ctx, null, allowPromptSeconds)
+      if (!program) {
+        this.#notice = { kind: 'failed' }
+        return this.pageStatus()
+      }
       this.#asking = program
       this.#allowAnswered(ctx, program, program.next(allowPromptSeconds * 1000 + answerMs))
         .catch((error) => ctx.log(`allow: ${error.message}`))
@@ -456,7 +495,9 @@ class Control {
   /** Starts a session with the stored permission: null when it has started, else what the call gets. */
   async #open(ctx, use) {
     const { answerMs, toolPromptSeconds } = this.#deps.limits
-    use.program = this.#run({ do: 'session', restoreToken: this.#permission.restoreToken, promptSeconds: toolPromptSeconds })
+    const program = this.#startSession(ctx, this.#permission.restoreToken, toolPromptSeconds)
+    if (!program) return this.#sessionEnded(ctx, use, { reason: 'failed', message: NAME_NOT_ACCEPTED })
+    use.program = program
     const first = use.program.next(answerMs)
     // Also between calls: a stop or a lock then is stored and shown at once.
     use.program.ended.then((end) => this.#sessionEnded(ctx, use, end))
@@ -563,6 +604,17 @@ class Control {
   }
 
   // The session program
+
+  /** A session program for this program's app id, or null when the app file cannot be written. */
+  #startSession(ctx, restoreToken, promptSeconds) {
+    try {
+      ensureAppFile(this.#deps.env)
+    } catch (error) {
+      ctx.log(`app file: not written (${error.code ?? error.name})`)
+      return null
+    }
+    return this.#run({ do: 'session', appId: APP_ID, restoreToken, promptSeconds })
+  }
 
   #run(job) {
     return new DesktopProgram(this.#deps.command, job, { env: this.#deps.env, endMs: this.#deps.limits.endMs })

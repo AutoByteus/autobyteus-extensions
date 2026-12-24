@@ -46,7 +46,8 @@ future design of the same shape needs.
   data over) is its own section, called only from `install`.
 - **`ctx.dir` belongs to the extension.** It is kept on Update and deleted on Remove. Files an extension writes there
   are written whole: a new file renamed over the old one, so a write cut short leaves the earlier file. Files holding
-  a secret are mode 0600.
+  a secret are mode 0600. A file goes outside `ctx.dir` only where the system itself has to find it (Desktop Control's
+  app file in the user's applications folder): it is written the same way, and Remove deletes it.
 - **Update runs the new version's `install(ctx)` on the old version's `ctx.dir`,** after the node stopped the old part,
   and keeps the old package when `install` fails. So an `install` that changes the folder leaves, after each of its
   steps, a folder the old version still runs from; the step that makes the change visible to the new version comes

@@ -12,9 +12,10 @@ The first line is the job:
       -> {"supported": bool, "missing": [apt package, ...], "words": {...}}, then it exits. It opens no window.
   {"do": "forget", "restoreToken": token}
       -> {"done": true} (also when the desktop holds no such permission), or {"done": false, "message"}; it exits.
-  {"do": "session", "restoreToken": token or null, "promptSeconds": n}
-      One portal session. Without a token the desktop honours, GNOME's permission window appears; it is open for
-      at most promptSeconds.
+  {"do": "session", "appId": id, "restoreToken": token or null, "promptSeconds": n}
+      One portal session, under the app id given, which the program registers before it asks the portal for anything.
+      Without a token the desktop honours under that id, GNOME's permission window appears; it is open for at most
+      promptSeconds.
       -> {"event": "started", "restoreToken": token}       (it replaces the token that was sent)
       -> {"event": "ended", "reason", "message"?, "turnOn"?, "restoreToken"?}, then it exits.
 
@@ -372,7 +373,9 @@ def run_session(job, lines):
     session = None
     try:
         GLib, Gst, GdkPixbuf = desktop.load_gi()
-        session = Session(desktop.Bus())
+        bus = desktop.Bus()
+        bus.register(job['appId'])  # first: before anything else is asked of the portal on this connection
+        session = Session(bus)
 
         def on_stdin(*_):
             if not lines.read():
@@ -388,7 +391,8 @@ def run_session(job, lines):
             GLib.MainContext.default().iteration(True)
     except Exception as error:  # noqa: BLE001 - every failure is reported as the session's end
         if session is None:
-            say({'event': 'ended', 'reason': 'failed', 'message': f'the session program could not start: {error}'})
+            message = str(error) if isinstance(error, desktop.DesktopError) else f'the session program could not start: {error}'
+            say({'event': 'ended', 'reason': 'failed', 'message': message})
         else:
             session.fail(desktop.describe(error))
 

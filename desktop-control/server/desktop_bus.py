@@ -13,6 +13,7 @@ PORTAL_PATH = '/org/freedesktop/portal/desktop'
 REMOTE_DESKTOP = 'org.freedesktop.portal.RemoteDesktop'
 SCREEN_CAST = 'org.freedesktop.portal.ScreenCast'
 CLIPBOARD = 'org.freedesktop.portal.Clipboard'
+REGISTRY = 'org.freedesktop.host.portal.Registry'  # portal 1.19.4 and newer
 STORE = ('org.freedesktop.impl.portal.PermissionStore', '/org/freedesktop/impl/portal/PermissionStore',
          'org.freedesktop.impl.portal.PermissionStore')
 PROMPT_WORDS = {'interaction': 'Allow Remote _Interaction', 'clipboard': 'Allow _Clipboard Access',
@@ -62,6 +63,14 @@ class Bus:
 
     def portal(self, interface, method, signature, *args):
         return self.call(PORTAL, PORTAL_PATH, interface, method, signature, args)
+
+    def register(self, app_id):
+        """Names this program to the portal, which then keeps the permission under that name, whatever started
+        the program. It has to be the connection's first portal call, and the app file of that name has to be there."""
+        try:
+            self.portal(REGISTRY, 'Register', '(sa{sv})', app_id, {})
+        except GLib.Error:
+            raise DesktopError('the desktop did not accept the name of this program') from None
 
     def portal_descriptor(self, interface, method, signature, *args):
         """A portal call that answers with a file descriptor."""
@@ -178,6 +187,6 @@ def check():
     remote_desktop = version(REMOTE_DESKTOP)
     if remote_desktop is None:
         missing.append('xdg-desktop-portal-gnome')
-    elif remote_desktop < 2 or version(CLIPBOARD) is None:
+    elif remote_desktop < 2 or version(CLIPBOARD) is None or version(REGISTRY) is None:
         answer['supported'] = False  # the desktop is too old
     return answer

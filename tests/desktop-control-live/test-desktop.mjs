@@ -32,6 +32,11 @@ const PROMPT = {
   secondScreen: [84, 150],
 }
 
+// Scopes named as systemd names what a desktop or a service manager starts: without a registered name, the portal
+// reads a program's app id from its scope, here `autobyteus-managed` and `other`.
+const SCOPES = { autobyteus: 'app-gnome-autobyteus\\x2dmanaged-111.scope', other: 'app-gnome-other-333.scope' }
+const scopeDir = (scope) => `/sys/fs/cgroup/user.slice/user-${process.getuid()}.slice/user@${process.getuid()}.service/app.slice/${SCOPES[scope]}`
+
 /** One test desktop. `screen` is its virtual monitor, in pixels. */
 export const testDesktop = async ({ screen = [1280, 800] } = {}) => {
   try {
@@ -42,10 +47,17 @@ export const testDesktop = async ({ screen = [1280, 800] } = {}) => {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'desktop-control-live-'))
   const data = path.join(root, 'data')
   fs.mkdirSync(data)
+  // XDG_DATA_HOME of the server part, which runs here: never the host user's own. The desktop sees its applications.
+  const share = path.join(root, 'share')
+  const applications = path.join(share, 'applications')
+  fs.mkdirSync(path.join(applications, 'autobyteus'), { recursive: true })
+  fs.writeFileSync(path.join(applications, 'autobyteus', 'managed.desktop'), '[Desktop Entry]\nType=Application\nName=AutoByteus\nExec=/bin/true\n')
   const name = `desktop-control-live-${process.pid}-${screen[0]}`
   // The test user gets the caller's user id, so that the pictures it writes (mode 0600) can be read here.
-  docker(['run', '-d', '--name', name, '--init', '--shm-size', '512m', '--cap-add', 'SYS_NICE', '-e', `MONITOR=${screen.join('x')}`,
-    '-v', `${path.join(here, 'desktop')}:/test:ro`, '-v', `${server}:/ext:ro`, '-v', `${data}:${data}`, IMAGE, 'bash', '-c',
+  // Writable cgroups are for the scopes above, inside the container's own cgroup tree.
+  docker(['run', '-d', '--name', name, '--init', '--shm-size', '512m', '--cap-add', 'SYS_NICE', '--security-opt', 'writable-cgroups=true',
+    '-e', `MONITOR=${screen.join('x')}`, '-v', `${path.join(here, 'desktop')}:/test:ro`, '-v', `${server}:/ext:ro`, '-v', `${data}:${data}`,
+    '-v', `${applications}:/home/tester/.local/share/applications`, IMAGE, 'bash', '-c',
     `userdel -r ubuntu >/dev/null 2>&1; usermod -o -u ${process.getuid()} tester >/dev/null; chown -R ${process.getuid()} /home/tester; `
     + 'mkdir -p /run/dbus /run/user/1500 && chown tester /run/user/1500 && chmod 700 /run/user/1500 && dbus-daemon --system --fork; '
     + '(python3 -m dbusmock --system --template logind >/tmp/logind.log 2>&1 &); sleep 2; '
@@ -56,18 +68,27 @@ export const testDesktop = async ({ screen = [1280, 800] } = {}) => {
   const background = (script) => docker(['exec', '-d', ...IN_DESKTOP, name, 'sh', '-c', script])
   const gdbus = (destination, object, method, ...args) => run('gdbus', 'call', '--session', '--dest', destination, '--object-path', object, '--method', method, ...args)
   await until(() => sh('test -f /tmp/desktop-ready && echo yes || true').trim() === 'yes', 90_000)
+  docker(['exec', '-u', 'root', name, 'sh', '-c', [...Object.keys(SCOPES).map((scope) => `mkdir -p '${scopeDir(scope)}' && chown ${process.getuid()} '${scopeDir(scope)}/cgroup.procs'`),
+    `chown ${process.getuid()} /sys/fs/cgroup/cgroup.procs`].join(' && ')])
 
   const logs = []
   const ctx = { dir: data, platform: 'linux-x64', log: (line) => logs.push(line) }
   const parts = []
   const desktop = {
-    ctx, logs, sh,
-    /** The real server part, its session program in the container, with `variables` in the program's environment. */
-    async part(limits = {}, variables = {}) {
+    ctx, logs, sh, root,
+    /** The file that names the extension's program to the desktop. */
+    appFile: path.join(applications, 'com.autobyteus.DesktopControl.desktop'),
+    /**
+     * The real server part, its session program in the container, with `variables` in the program's environment.
+     * `scope` starts the program in one of SCOPES; `dataHome` is where this part puts the app file.
+     */
+    async part(limits = {}, variables = {}, { scope, dataHome = share } = {}) {
       const added = Object.entries(variables).flatMap(([key, value]) => ['-e', `${key}=${value}`])
+      // The shell moves itself into the scope and becomes the program.
+      const inScope = scope ? ['sh', '-c', 'echo $$ > "$0/cgroup.procs" && exec "$@"', scopeDir(scope)] : []
       const made = createPart({
-        command: ['docker', 'exec', '-i', ...IN_DESKTOP, ...added, name, '/usr/bin/python3', '-I', '-B', '/ext/desktop_session.py'],
-        env: { PATH: process.env.PATH, HOME: process.env.HOME, XDG_SESSION_TYPE: 'wayland', XDG_CURRENT_DESKTOP: 'GNOME', DBUS_SESSION_BUS_ADDRESS: 'the-containers' },
+        command: ['docker', 'exec', '-i', ...IN_DESKTOP, ...added, name, ...inScope, '/usr/bin/python3', '-I', '-B', '/ext/desktop_session.py'],
+        env: { PATH: process.env.PATH, HOME: process.env.HOME, XDG_DATA_HOME: dataHome, XDG_SESSION_TYPE: 'wayland', XDG_CURRENT_DESKTOP: 'GNOME', DBUS_SESSION_BUS_ADDRESS: 'the-containers' },
         osRelease: () => 'ID=ubuntu\n', limits: { ...LIMITS, ...limits },
       })
       parts.push(made)
@@ -82,6 +103,9 @@ export const testDesktop = async ({ screen = [1280, 800] } = {}) => {
     store: () => gdbus('org.freedesktop.impl.portal.PermissionStore', '/org/freedesktop/impl/portal/PermissionStore', 'org.freedesktop.impl.portal.PermissionStore.List', 'remote-desktop'),
     setStore: (token) => gdbus('org.freedesktop.impl.portal.PermissionStore', '/org/freedesktop/impl/portal/PermissionStore', 'org.freedesktop.impl.portal.PermissionStore.Set',
       'remote-desktop', 'true', token, "{'': ['yes']}", "<('GNOME', uint32 1, <'unusable'>)>"),
+    /** Under which app ids the desktop holds this permission. */
+    grantedTo: (token) => [...gdbus('org.freedesktop.impl.portal.PermissionStore', '/org/freedesktop/impl/portal/PermissionStore', 'org.freedesktop.impl.portal.PermissionStore.Lookup',
+      'remote-desktop', token).split('}')[0].matchAll(/'([^']*)': \[/g)].map((match) => match[1]),
     /** The extension's open portal sessions: its session tokens start with "ab" (the test window has one of its own). */
     sessions: () => Number(sh('gdbus introspect --session --dest org.freedesktop.portal.Desktop --object-path /org/freedesktop/portal/desktop/session'
       + " --recurse 2>/dev/null | grep -cE 'node /org/freedesktop/portal/desktop/session/[^ ]+/ab' || true").trim()),
