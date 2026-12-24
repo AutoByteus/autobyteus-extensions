@@ -6,6 +6,8 @@ const TEXT = {
   startTitle: ['Start the VPN on this computer', '在这台电脑上启动 VPN'],
   startText: ['Choose one computer that stays on. While it is off or asleep, no device can connect.', '请选择一台一直开着的电脑。它关机或睡眠时，任何设备都无法连接。'],
   start: ['Start', '启动'], starting: ['Starting…', '正在启动…'],
+  windowsTitle: ['Start the VPN on another computer', '请在另一台电脑上启动 VPN'],
+  windowsText: ['AutoByteus on Windows can join a VPN, but can’t run one yet. Start it on a Mac, a Linux computer or a cloud server, then join it here.', 'Windows 上的 AutoByteus 可以加入 VPN，但暂时还不能运行 VPN。请在 Mac、Linux 电脑或云服务器上启动，然后在这里加入。'],
   joinTitle: ['Join a VPN you already started', '加入已经启动的 VPN'],
   joinText: ['On the computer that runs it, choose Add a computer. Paste the code here.', '在运行 VPN 的电脑上选择“添加电脑”，然后把加入码粘贴到这里。'],
   cloudLink: ['On a cloud server?', '在云服务器上？'],

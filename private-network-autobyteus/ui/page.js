@@ -6,7 +6,7 @@
 const COMMAND = 'curl -fsSL https://raw.githubusercontent.com/AutoByteus/autobyteus-workspace/personal/scripts/public/docker/autobyteus-docker.sh | bash -s -- vpn';
 const PROVIDERS = [['strato', 'STRATO'], ['noip', 'No-IP'], ['dynu', 'Dynu']];
 /** A refusal code whose sentence has another name in texts.js. */
-const SENTENCE_OF = { NO_ADDRESS: 'unknownTitle', NAME_MISSING: 'nameFirst' };
+const SENTENCE_OF = { NO_ADDRESS: 'unknownTitle', NAME_MISSING: 'nameFirst', CANNOT_START: 'windowsText' };
 
 // ---------------------------------------------------------------- the bridge
 let sent = 0;
@@ -81,10 +81,12 @@ const copyButton = (kind) => button('copy', kind, ui.copied ? 'copied' : 'copy')
 
 const joinField = () => `${error('join')}<div class="row wide"><input id="code" class="mono grow" autocomplete="off" spellcheck="false" aria-label="${h('code')}" placeholder="abvpn_…">${button('join', 'secondary', 'join', 'joining')}</div>`;
 
-/** Not set up: start it here, or join one. */
+/** Not set up: start it here, or join one. In the Windows app (`canStart` false) it can only be joined. */
 function notSetUp() {
   const cloud = ui.cloud ? `<div class="panel"><p class="text">${h('cloudText')}</p><textarea id="command" class="mono wide" rows="4" readonly spellcheck="false" aria-label="${h('command')}">${esc(COMMAND)}</textarea>${error('copy')}<div class="row">${button('copyCommand', 'secondary', ui.copied ? 'copied' : 'copy')}</div></div>` : '';
-  return `<div class="part"><h3>${h('startTitle')}</h3><p class="text">${h('startText')}</p>${error('start')}${button('start', 'primary', 'start', 'starting')}
+  const start = view.canStart === false ? `<h3>${h('windowsTitle')}</h3><p class="text">${h('windowsText')}</p>`
+    : `<h3>${h('startTitle')}</h3><p class="text">${h('startText')}</p>${error('start')}${button('start', 'primary', 'start', 'starting')}`;
+  return `<div class="part">${start}
     ${fold('cloud', ui.cloud, 'cloudLink', ' link')}${cloud}</div>
     <hr><div class="part"><h3>${h('joinTitle')}</h3><p class="text">${h('joinText')}</p>${joinField()}</div>`;
 }

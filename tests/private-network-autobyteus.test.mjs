@@ -65,7 +65,7 @@ const binary = process.platform === 'win32' ? 'autobyteus-vpn.exe' : 'autobyteus
 const archiveName = `autobyteus-vpn-0.1.0-${platform}.${process.platform === 'win32' ? 'zip' : 'tar.gz'}`
 const archive = packTarGz([{ name: binary, data: Buffer.from(PROGRAM), mode: 0o755 }, { name: 'README.md', data: Buffer.from('readme') }])
 const sha = (bytes) => createHash('sha256').update(bytes).digest('hex')
-const HOST = { name: 'Home Mac', runsInContainer: false, localNetwork: { id: 'gw_made_up', address: '192.168.1.20' } }
+const HOST = { name: 'Home Mac', runsInContainer: false, inWindowsApp: false, localNetwork: { id: 'gw_made_up', address: '192.168.1.20' } }
 /** The real timer, so that a test can wait while the part's own timers are mocked. */
 const realTimeout = setTimeout
 

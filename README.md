@@ -94,6 +94,8 @@ the card's lines and dialog texts, and passes the page's and the node's actions 
 `last-known.json` (role, server name, device names) for the card while off; it never reads the program's state and
 never logs a code, key, file or password. `scripts/lib/extension-package.mjs` checks that `ownerRun` comes only with
 contract version 6 and the private-network role.
+In the Windows app, whose node runs in WSL where other devices usually cannot reach it (`host().inWindowsApp`), the
+program answers `canStart: false`: the page offers Join only and says where to start the VPN instead.
 
 `PROGRAM_SHA256` in `private-network-autobyteus/server/index.mjs` holds placeholders until the program is released, so
 every install refuses with "The network program 0.1.0 is not released yet…" before downloading anything. An extension
