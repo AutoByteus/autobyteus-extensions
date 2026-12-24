@@ -1,0 +1,67 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>AutoByteus VPN</title>
+<style>
+*{box-sizing:border-box}
+html,body{margin:0;background:transparent}
+body{font:14px/1.5 ui-sans-serif,system-ui,-apple-system,"Segoe UI",Roboto,"Helvetica Neue",Arial,"Noto Sans",sans-serif;color:#111827;-webkit-font-smoothing:antialiased;padding:1px}
+h3{margin:0;font-size:14px;line-height:20px;font-weight:600;color:#111827}
+p{margin:0}
+.stack{display:flex;flex-direction:column;gap:20px}
+.part{display:flex;flex-direction:column;gap:8px;align-items:flex-start;max-width:600px}
+.wide{width:100%}
+.text{color:#374151}
+input,select{font:inherit;font-size:14px;color:#111827;background:#fff;border:1px solid #d1d5db;border-radius:6px;padding:8px 12px;min-width:0}
+input:focus,select:focus,button:focus-visible{outline:2px solid #3b82f6;outline-offset:1px}
+.mono{font-family:ui-monospace,SFMono-Regular,Menlo,Monaco,Consolas,"Liberation Mono",monospace;font-size:13px}
+button{font:inherit;font-size:14px;font-weight:500;border-radius:6px;padding:8px 16px;cursor:pointer;border:1px solid transparent;transition:background-color .15s;white-space:nowrap}
+.primary{background:#2563eb;color:#fff}.primary:hover{background:#1d4ed8}
+.secondary{background:#fff;color:#374151;border-color:#d1d5db}.secondary:hover{background:#f9fafb}
+.danger{background:#dc2626;color:#fff}.danger:hover{background:#b91c1c}
+.link{background:none;border:0;padding:0;color:#1d4ed8}.link:hover{color:#1e40af;text-decoration:underline}
+.quiet{background:none;border:0;padding:0;color:#4b5563}.quiet:hover{color:#111827;text-decoration:underline}
+.busy{opacity:.7;cursor:progress}
+.row{display:flex;flex-wrap:wrap;align-items:center;gap:8px}
+.grow{flex:1 1 220px}
+.error{color:#b91c1c}
+.ok{color:#047857;font-weight:500}
+.spin{display:inline-block;flex:none;width:14px;height:14px;border-radius:50%;border:2px solid #bfdbfe;border-top-color:#1d4ed8;animation:spin 1s linear infinite;vertical-align:-2px}
+@keyframes spin{to{transform:rotate(360deg)}}
+@media (prefers-reduced-motion: reduce){.spin{animation:none;border-right-color:#1d4ed8}}
+hr{height:1px;background:#e5e7eb;border:0;margin:0;width:100%}
+.note{display:flex;flex-direction:column;align-items:flex-start;gap:6px;width:100%;max-width:600px;padding:12px 14px;border-radius:8px;background:#eff6ff;color:#1e3a8a}
+.note h3{color:#1e3a8a}
+.warn{background:#fffbeb;color:#78350f}.warn h3{color:#78350f}
+.note ul{margin:0;padding-left:18px;display:flex;flex-direction:column;gap:4px}
+.note label{color:inherit}.inline{display:inline;color:inherit;text-decoration:underline;white-space:normal;text-align:left}.inline:hover{color:inherit}
+.told,.device .state.told{color:#92400e}
+.fold.link{color:#1d4ed8}
+.fold{background:none;border:0;padding:0;color:inherit;display:flex;align-items:center;gap:4px}
+.fold svg{width:16px;height:16px;transition:transform .15s}.fold[aria-expanded=true] svg{transform:rotate(90deg)}
+.devices{list-style:none;margin:0;padding:0;width:100%}
+.devices li{padding:10px 0;border-top:1px solid #f3f4f6}
+.devices li:first-child{border-top:0}
+.device{display:grid;grid-template-columns:10px minmax(0,1fr) auto;column-gap:10px;align-items:center}
+.dot{width:10px;height:10px;border-radius:50%;background:#d1d5db}.dot.on{background:#10b981}
+.device b{font-weight:600}.device .state{color:#4b5563}
+.sub{margin-left:20px;color:#92400e}
+.ask{margin:8px 0 2px 20px;display:flex;flex-direction:column;gap:8px;align-items:flex-start}
+.panel{width:100%;max-width:600px;padding:14px;border-radius:8px;background:#f9fafb;display:flex;flex-direction:column;gap:10px;align-items:flex-start}
+.panel input{width:100%}
+label{font-weight:500;color:#374151}
+.check{display:flex;gap:8px;align-items:center;font-weight:400}.check input{width:16px;height:16px;padding:0}
+.fields{display:grid;grid-template-columns:repeat(auto-fit,minmax(180px,1fr));gap:10px;width:100%}
+.fields.four{grid-template-columns:repeat(auto-fit,minmax(240px,1fr))}
+.fields div{display:flex;flex-direction:column;gap:4px;min-width:0}
+.foot{font-size:12px;line-height:16px;color:#6b7280}
+</style>
+</head>
+<body>
+<div id="root" class="stack"></div>
+<script src="texts.js"></script>
+<script src="page.js"></script>
+</body>
+</html>

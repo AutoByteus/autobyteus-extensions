@@ -1,0 +1,23 @@
+{
+  "id": "private-network-autobyteus",
+  "name": "AutoByteus VPN",
+  "description": "Your own VPN between your computers and phones. Start it on one computer; the others join with a code. No other server software and no administrator password. Downloads about 5 MB on install.",
+  "version": "1.0.0",
+  "contractVersion": 6,
+  "offeredOn": "every-node",
+  "provides": "private-network",
+  "ownerRun": true,
+  "platforms": [
+    "darwin-arm64",
+    "darwin-x64",
+    "linux-x64",
+    "linux-arm64",
+    "win32-x64"
+  ],
+  "translations": {
+    "zh-CN": {
+      "name": "AutoByteus VPN",
+      "description": "在你的电脑和手机之间建立你自己的 VPN。在一台电脑上启动它，其他电脑用加入码加入。无需其他服务器软件，也无需管理员密码。安装时下载约 5 MB。"
+    }
+  }
+}

@@ -162,12 +162,12 @@ test('start runs the program with its state, the node\'s caller socket and port 
   assert.deepEqual([parsed[0], parsed[1], parsed[4], parsed[5], parsed[6], parsed[7]],
     ['--state-dir', path.join(ctxOf().dir, 'state'), '--caller-socket', '/tmp/made-up-caller.sock', '--listen-port', '8000'])
   const card = async (state) => { await fs.writeFile(process.env.FAKE_PROGRAM_STATE, state); return part.status(ctxOf()) }
-  assert.deepEqual(await card('notJoined'), { ready: false, message: 'Not on your Tailscale network yet. Sign in with Tailscale below.' })
-  assert.deepEqual(await card('waitingApproval'), { ready: false, message: 'Waiting for approval in your Tailscale admin console.' })
-  assert.deepEqual(await card('expired'), { ready: false, message: 'Your Tailscale sign-in expired. Sign in again.' })
-  assert.deepEqual(await card('signedOut'), { ready: false, message: 'Signed out of Tailscale. Sign in again.' })
-  assert.deepEqual(await card('unreachable'), { ready: false, message: 'Tailscale can’t be reached from this computer. Trying again by itself.' })
-  assert.deepEqual(await card('joined'), { ready: true, message: 'Connected to your Tailscale network as home-mac.' })
+  assert.deepEqual(await card('notJoined'), { ready: false, message: 'Not on your Tailscale network yet. Sign in with Tailscale below.', needsSetup: true })
+  assert.deepEqual(await card('waitingApproval'), { ready: false, message: 'Waiting for approval in your Tailscale admin console.', needsSetup: false })
+  assert.deepEqual(await card('expired'), { ready: false, message: 'Your Tailscale sign-in expired. Sign in again.', needsSetup: false })
+  assert.deepEqual(await card('signedOut'), { ready: false, message: 'Signed out of Tailscale. Sign in again.', needsSetup: false })
+  assert.deepEqual(await card('unreachable'), { ready: false, message: 'Tailscale can’t be reached from this computer. Trying again by itself.', needsSetup: false })
+  assert.deepEqual(await card('joined'), { ready: true, message: 'Connected to your Tailscale network as home-mac.', needsSetup: false })
   const status = await part.actions.status(ctxOf())
   assert.deepEqual(status, { state: 'joined', machine: { name: 'home-mac', ip: '100.88.10.10', id: 'nMe', account: 'alex@example.com' }, message: 'Connected to your Tailscale network as home-mac.' })
   assert.equal((await part.actions.machines(ctxOf()))[0].id, 'nStudio')

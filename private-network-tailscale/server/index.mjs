@@ -338,7 +338,8 @@ export default {
     if (!program || program.closed) return { ready: false, message: TEXT.starting }
     try {
       const status = await statusOf(ctx)
-      return { ready: status.state === 'joined', message: status.message }
+      // Contract 6: never signed in (or left) is "Not set up" on the card; an ended sign-in is not.
+      return { ready: status.state === 'joined', message: status.message, needsSetup: status.state === 'notJoined' }
     } catch (error) {
       return { ready: false, message: error.message }
     }

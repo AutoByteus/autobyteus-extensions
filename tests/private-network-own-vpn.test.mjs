@@ -62,9 +62,9 @@ test('the package packs with the contract layout and downloads nothing', async (
 })
 
 test('turned off: the card says so; on with no VPN: not ready, no VPN found', async () => {
-  assert.deepEqual(await part.status(ctx), { ready: false, message: 'Your VPN is installed but turned off on this node.' })
+  assert.deepEqual(await part.status(ctx), { ready: false, message: 'Your VPN is installed but turned off on this node.', needsSetup: true })
   await part.start(ctx)
-  assert.deepEqual(await part.status(ctx), { ready: false, message: 'No VPN found on this computer. Connect your VPN app.' })
+  assert.deepEqual(await part.status(ctx), { ready: false, message: 'No VPN found on this computer. Connect your VPN app.', needsSetup: true })
   const status = await part.actions.status(ctx, { json: null, bytes: null })
   assert.deepEqual(status, {
     state: 'notJoined', message: 'No VPN found on this computer. Connect your VPN app.', machine: null, chosen: null, network: null,
@@ -88,7 +88,8 @@ test('one VPN is offered; Use stores it by its network, tells core, and the node
     chosen: { range: '10.77.0.0/24' }, network: facts(WG),
     view: { state: 'using', vpn: facts(WG), alsoConnected: [] },
   })
-  assert.deepEqual(await part.status(ctx), { ready: true, message: 'Using your VPN: 10.77.0.2 on 10.77.0.0/24.' })
+  // Contract 6: set up once a VPN is chosen.
+  assert.deepEqual(await part.status(ctx), { ready: true, message: 'Using your VPN: 10.77.0.2 on 10.77.0.0/24.', needsSetup: false })
 })
 
 test('a VPN that does not say its network is stored by its address', async () => {
@@ -183,7 +184,7 @@ test('Stop using forgets the choice and tells core; a choice file this part did 
 test('an AutoByteus that gives no host network: the card asks for an update', async () => {
   await part.start(ctx)
   delete ctx.hostNetwork
-  assert.deepEqual(await part.status(ctx), { ready: false, message: 'This AutoByteus does not give Your VPN this computer’s network. Update AutoByteus.' })
+  assert.deepEqual(await part.status(ctx), { ready: false, message: 'This AutoByteus does not give Your VPN this computer’s network. Update AutoByteus.', needsSetup: true })
   await assert.rejects(part.actions.status(ctx), /Update AutoByteus/)
 })
 
