@@ -164,11 +164,15 @@ decides). The page's sentences are in `ui/words.js`; the part answers codes and 
 
 The node's records are `share.json` (the name, the folder, its disk and a secret, mode 0600) and `connections.json`.
 Turn off unmounts and keeps them. Remove unmounts and deletes them; the files stay where they are, and so does the
-one-time setup. On a Mac a folder that `umount` did not take away (macOS can refuse AutoByteus that once its user chose
-"Don't Allow") is unmounted by macOS's disk service (`diskutil unmount force`).
+one-time setup, with an empty, locked folder for each share that was connected then.
+
+On a Mac a folder that `umount` did not take away (macOS can refuse AutoByteus that once its user chose "Don't Allow")
+is unmounted by macOS's disk service (`diskutil unmount force`). For a few minutes macOS can then also refuse to remove
+the empty folder and to mount there again. Disconnect and Dismiss end the connection all the same, and the folder goes at
+a later start or is used again. A connection that waits for its mount says "Not allowed by macOS" and goes on by itself.
 
 To undo the setup by hand, after Remove, with nothing shared or connected (`rmdir` refuses a folder that still holds
-anything):
+anything, so remove an empty folder a share left first):
 
 ```
 sudo rm -r /Volumes/autobyteus-files/.skills && sudo rmdir /Volumes/autobyteus-files          # macOS and Linux

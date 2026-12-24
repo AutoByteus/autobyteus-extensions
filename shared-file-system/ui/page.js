@@ -175,8 +175,10 @@ function shareRow(row) {
   let pill = null;
   let lines = from;
   let actions = '';
-  if (ui.connecting === key || isAt(view.busy?.doing === 'connect' && view.busy, row) || row.state === 'connecting') {
-    if (!stepIsFor(row)) actions = spinning('connecting');
+  const ownConnect = ui.connecting === key || isAt(view.busy?.doing === 'connect' && view.busy, row);
+  if (ownConnect || row.state === 'connecting') {
+    // A connection always has its button. The user's own first Connect ends by itself.
+    if (!stepIsFor(row)) actions = spinning('connecting') + (row.used && !ownConnect ? disconnect : '');
   } else if (row.state === 'ended') {
     pill = ['off', 'ended'];
     lines = sub(t('endedLine', { computer: row.computer }));
