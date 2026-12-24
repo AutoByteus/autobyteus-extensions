@@ -17,6 +17,26 @@ program.
 Tests never write out a package's own version. They read it from the package's `extension.json` or the packed
 description, so raising a version changes no test.
 
+## Desktop Control
+`tests/desktop-control.test.mjs` runs the server part against a scripted session program. The session program itself
+(`desktop-control/server/*.py`, the desktop's portals) is proved only by the live tests, on a Linux host with Docker:
+
+```sh
+node --test --test-concurrency=1 tests/desktop-control-live/live.test.mjs
+```
+
+Run them when a file under `desktop-control/server/` changes. The first run builds the image `desktop-control-live`
+(about 1.6 GB, several minutes): a headless GNOME Shell on Wayland with its portals. The permission window the tests
+answer is that desktop's own.
+After a change to its `Dockerfile`, remove the image (`docker image rm desktop-control-live`) so it is built again.
+
+**Never run the session program, or a helper in `tests/desktop-control-live/desktop/`, on the host's desktop.** A shell
+started from a desktop inherits its session bus, and the program would open a prompt on the user's screen.
+
+Not covered: a real lock screen (a stand-in inhibits remote access, as GNOME's does), a real logout, an unplugged
+screen, and whether the permission survives an app update. The clicks on the permission window follow GNOME 50's
+layout; a newer GNOME may need new coordinates in `test-desktop.mjs`.
+
 ## Fresh-start build
 Changes to a package, tests, scripts, package.json or the release workflow
 need a clean checkout of the commit. Follow `.github/workflows/release-extension.yml`:

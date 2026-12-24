@@ -19,7 +19,10 @@ future design of the same shape needs.
   - `extension.json`: its description (contract §1);
   - `server/index.mjs`: its server part, **one self-contained ES module using Node built-ins only** (contract §2, §4).
     It runs inside the node's process: long work goes to the programs it downloads and starts, never onto the node's
-    event loop, and it registers no routes and opens no ports itself;
+    event loop, and it registers no routes and opens no ports itself. A role that needs another language (the desktop's
+    own interfaces, from contract version 5) may put more program files under `server/`, which `index.mjs` starts as
+    processes. It stays one module: the node reloads only `index.mjs` after an Update, so a second module would stay
+    as the old version had it;
   - `ui/`: its page, shown in a sandboxed frame that reaches only its own actions through the page bridge (contract §5).
 - **Programs an extension downloads** live in their own repositories and releases (the voice runtime, the AutoByteus
   Tailscale program, Lima and Docker). The extension pins what it downloads: a release version, and a SHA-256 checked
@@ -29,7 +32,8 @@ future design of the same shape needs.
 - **Scripts:** `scripts/pack.mjs` packs a folder into its package; `scripts/check-catalog.mjs` checks every entry
   against its released package; `scripts/sign-catalog.mjs` signs a catalog for development.
 - **Tests:** `tests/<id>.test.mjs` run each server part against scripted programs, with Node's test runner and no
-  dependencies (`npm test`).
+  dependencies (`npm test`). What a scripted program cannot prove has its own live tests in a folder
+  `tests/<id>-live/`, run on request (`TESTING.md`).
 
 ## Conventions
 
@@ -55,6 +59,9 @@ future design of the same shape needs.
 - **A program that serves requests for a part ends with the node.** The part keeps a pipe to its stdin and the program
   exits when the pipe closes, so a node that is killed leaves no listener or worker behind (Voice Input's worker and
   transcription server). `stop(ctx)` finishes within the node's 5 s.
+- **A program that drives the user's own machine is tried only on a stand-in.** A shell started from a desktop inherits
+  that desktop's session, so such a program run there opens prompts on the user's screen. Desktop Control's program
+  and its test helpers run only inside the test desktop's container.
 - **Developer overrides** of a download location come from the node's environment (for example
   `AUTOBYTEUS_VOICE_INPUT_MANIFEST_URL`), and every download is still checked against its SHA-256.
 - **Releases follow the order in the README**, each step on the founder's word: the program, then the package, then

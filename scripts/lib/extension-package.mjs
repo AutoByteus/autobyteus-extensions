@@ -1,4 +1,4 @@
-// The extension package layout and description rules (AutoByteus extension contract, versions 1 to 4, §1 and §2).
+// The extension package layout and description rules (AutoByteus extension contract, versions 1 to 5, §1 and §2).
 import fs from 'node:fs/promises'
 import path from 'node:path'
 
@@ -25,8 +25,10 @@ export function checkDescription(description, where) {
   }
   // A role a node fills (autobyteus-661); `computer-engine` needs contract version 4 (autobyteus-808: `start`'s folders
   // carry `mountPoint`), so an older AutoByteus, which would send the broad roots, shows "Needs a newer AutoByteus".
+  // `desktop-control` needs contract version 5 (autobyteus-60): an older AutoByteus would show it on with no tools.
   if (description?.provides !== undefined && !(description.provides === 'private-network'
-    || (description.provides === 'computer-engine' && description.contractVersion >= 4))) {
+    || (description.provides === 'computer-engine' && description.contractVersion >= 4)
+    || (description.provides === 'desktop-control' && description.contractVersion >= 5))) {
     problems.push('provides')
   }
   if (problems.length) throw new Error(`${where}: invalid ${problems.join(', ')}`)
@@ -36,18 +38,26 @@ export function checkDescription(description, where) {
 /** The description fields only, in a stable form, for comparing a package with its catalog entry. */
 export const canonicalDescription = (value) => JSON.stringify(DESCRIPTION_FIELDS.map((field) => value?.[field] ?? null))
 
-/** Every file of an extension folder that goes into its package: extension.json, server/index.mjs, ui/**. */
+/**
+ * Every file of an extension folder that goes into its package: extension.json, server/index.mjs, ui/**. From contract
+ * version 5 the package holds all of server/**: the program files that server/index.mjs starts.
+ */
 export async function packageFiles(folder) {
-  const files = [{ name: 'extension.json', data: await fs.readFile(path.join(folder, 'extension.json')) }]
-  files.push({ name: 'server/index.mjs', data: await fs.readFile(path.join(folder, 'server', 'index.mjs')) })
+  const description = await fs.readFile(path.join(folder, 'extension.json'))
+  const files = [{ name: 'extension.json', data: description }]
   const walk = async (relative) => {
     for (const entry of await fs.readdir(path.join(folder, relative), { withFileTypes: true })) {
       const name = `${relative}/${entry.name}`
-      if (entry.isDirectory()) await walk(name)
+      // Python's bytecode cache is made by running a program here, not part of it.
+      if (entry.isDirectory()) { if (entry.name !== '__pycache__') await walk(name) }
       else if (entry.isFile()) files.push({ name, data: await fs.readFile(path.join(folder, name)) })
     }
   }
+  if (JSON.parse(description).contractVersion >= 5) await walk('server')
+  else files.push({ name: 'server/index.mjs', data: await fs.readFile(path.join(folder, 'server', 'index.mjs')) })
   await walk('ui')
-  if (!files.some((file) => file.name === 'ui/index.html')) throw new Error(`${folder}: ui/index.html is missing`)
+  for (const needed of ['server/index.mjs', 'ui/index.html']) {
+    if (!files.some((file) => file.name === needed)) throw new Error(`${folder}: ${needed} is missing`)
+  }
   return files
 }

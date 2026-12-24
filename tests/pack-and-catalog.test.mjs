@@ -10,6 +10,7 @@ import { test } from 'node:test'
 import { checkCatalog } from '../scripts/check-catalog.mjs'
 import { packExtension } from '../scripts/pack.mjs'
 import { readTarGz } from '../scripts/lib/tar-gz.mjs'
+import { packageFiles } from '../scripts/lib/extension-package.mjs'
 
 const tmp = () => fs.mkdtemp(path.join(os.tmpdir(), 'extensions-release-'))
 
@@ -61,4 +62,21 @@ test('signs the exact catalog bytes with the key from the environment, checked a
   assert.throws(() => execFileSync(process.execPath, ['scripts/sign-catalog.mjs', '--catalog', 'catalog.json', '--public-key', publicKey, '--out', out], {
     env: { ...process.env, EXTENSIONS_CATALOG_SIGNING_KEY: other }, stdio: 'pipe',
   }), /does not match the public key/)
+})
+
+test('the package holds server/index.mjs alone before contract version 5, and all of server/ from it', async () => {
+  const folder = await tmp()
+  const write = async (name, text) => {
+    await fs.mkdir(path.dirname(path.join(folder, name)), { recursive: true })
+    await fs.writeFile(path.join(folder, name), text)
+  }
+  for (const name of ['server/index.mjs', 'server/program.py', 'server/__pycache__/program.pyc', 'ui/index.html']) await write(name, 'x')
+  const names = async (contractVersion) => {
+    await write('extension.json', JSON.stringify({ contractVersion }))
+    return (await packageFiles(folder)).map((file) => file.name).sort()
+  }
+  assert.deepEqual(await names(4), ['extension.json', 'server/index.mjs', 'ui/index.html'])
+  assert.deepEqual(await names(5), ['extension.json', 'server/index.mjs', 'server/program.py', 'ui/index.html'])
+  await fs.rm(path.join(folder, 'server', 'index.mjs'))
+  await assert.rejects(names(5), /server\/index\.mjs is missing/)
 })
