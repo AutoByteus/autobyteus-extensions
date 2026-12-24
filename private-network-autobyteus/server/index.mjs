@@ -311,6 +311,8 @@ function launch(ctx, installation) {
     ctx.log(`program stopped unexpectedly (exit ${code})${lastLine ? `: ${lastLine}` : ''}`)
     const delay = RESTART_DELAYS_MS[Math.min(restarts, RESTART_DELAYS_MS.length - 1)]
     restarts += 1
+    // One retry waits at a time: a question while it is stopped launches it too, and each failure would add a retry.
+    clearTimeout(restartTimer)
     restartTimer = setTimeout(() => { restartTimer = null; void ensureProgram(ctx).catch((error) => { startFailure = error.message }) }, delay)
   })
   return state
@@ -459,7 +461,8 @@ export default {
     const last = { needsSetup: !known, ...warningsOf(known) }
     if (!(await readInstallation(ctx))) return card(TEXT.missing, false)
     if (!wanted) return card(known?.role === 'server' ? TEXT.offServer : TEXT.off, false, last)
-    if (startFailure) return { ready: false, message: startFailure, ...last }
+    // A program that cannot start is a fault to be seen, not a network still to set up.
+    if (startFailure) return { ready: false, message: startFailure, ...warningsOf(known) }
     if (!program?.started) return card(TEXT.starting, false, last)
     try {
       const { page } = await look(ctx)

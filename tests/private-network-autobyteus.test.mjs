@@ -23,6 +23,7 @@ const fs = require('node:fs'); const readline = require('node:readline');
 const log = (line) => fs.appendFileSync(process.env.FAKE_PROGRAM_LOG, line + '\\n');
 log('args ' + JSON.stringify(process.argv.slice(2)));
 process.on('exit', () => log('exit'));
+if (process.env.FAKE_PROGRAM_CANNOT_START) process.exit(3);
 if (process.env.FAKE_PROGRAM_CRASH && !fs.existsSync(process.env.FAKE_PROGRAM_CRASH)) {
   fs.writeFileSync(process.env.FAKE_PROGRAM_CRASH, 'crashed');
   process.stderr.write('could not use ${CODE} with ${KEY}\\n'); process.exit(3);
@@ -106,6 +107,7 @@ beforeEach(async () => {
   process.env.FAKE_PROGRAM_LOG = programLog
   process.env.FAKE_PROGRAM_STATE = path.join(root, 'state.json')
   delete process.env.FAKE_PROGRAM_CRASH
+  delete process.env.FAKE_PROGRAM_CANNOT_START
   sums = `${sha(archive)}  ${archiveName}\n`
   process.env.AUTOBYTEUS_VPN_PROGRAM_URL = base
   logs = []
@@ -327,6 +329,26 @@ test('a program that stops by itself is started again; what it wrote is logged w
   const text = logs.join('\n')
   assert.ok(text.includes('could not use <code> with <key>'), text)
   assert.ok(!text.includes(CODE) && !text.includes(KEY), text)
+})
+
+test('a program that cannot start: the card says why, not "Not set up", and however often it is asked one retry waits', async (t) => {
+  process.env.FAKE_PROGRAM_CANNOT_START = '1'
+  await part.install(ctxOf())
+  t.mock.timers.enable({ apis: ['setTimeout'] })
+  await assert.rejects(part.start(ctxOf()), /The network program stopped \(exit 3\)\./)
+  const answer = await part.status(ctxOf())
+  assert.deepEqual([answer.ready, answer.message, answer.needsSetup ?? false], [false, 'The network program stopped (exit 3).', false])
+  // The page and the node ask while it cannot start: each question tries it once.
+  for (let i = 0; i < 3; i += 1) await assert.rejects(part.actions.page(ctxOf()), /exit 3/)
+  const launches = async () => (await calls()).filter((line) => line.startsWith('args ')).length
+  assert.equal(await launches(), 4)
+  // Four launches failed; only the last one's retry (15 s) waits. The 1 s, 2 s and 5 s ones before it are gone.
+  t.mock.timers.tick(14_999)
+  await new Promise((r) => realTimeout(r, 500))
+  assert.equal(await launches(), 4)
+  t.mock.timers.tick(1)
+  await waitFor(async () => (await launches()) === 5)
+  t.mock.timers.reset()
 })
 
 test('stop ends the program; a stop during a start wins and no action starts it again', async () => {
