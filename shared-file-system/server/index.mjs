@@ -69,6 +69,7 @@ export function thisComputer() {
     mount: '/sbin/mount',
     mountNfs: '/sbin/mount_nfs',
     umount: '/sbin/umount',
+    diskutil: '/usr/sbin/diskutil',
   }
 }
 
@@ -435,8 +436,15 @@ function createLocation(host, limits) {
   async function unmount(name) {
     if (!mac) return asRoot(['unmount', name])
     if (!(await mounted(name))) return
-    const result = await run(host.umount, ['-f', entry(name)], { env: toolEnv(host), timeoutMs: limits.commandMs })
-    if (result.code !== 0 && await mounted(name)) throw new Error('unmounting failed')
+    const stillMountedAfter = async (command, args) => {
+      await run(command, [...args, entry(name)], { env: toolEnv(host), timeoutMs: limits.commandMs })
+      return mounted(name)
+    }
+    // macOS can refuse AutoByteus `umount` for a folder its user chose "Don't Allow" for, without ever asking about it.
+    // Its disk service can still take such a folder away.
+    if (await stillMountedAfter(host.umount, ['-f']) && await stillMountedAfter(host.diskutil, ['unmount', 'force'])) {
+      throw new Error('unmounting failed')
+    }
   }
 
   return {
@@ -697,14 +705,21 @@ function createConnections({ records, program, location, limits, host, shareTher
     return next
   }
 
-  /** The stream ends, the folder is unmounted by force, the door stops. */
+  /**
+   * The stream ends, the folder is unmounted by force, the door stops. A folder macOS refuses is unmounted while its
+   * stream is still there: the disk service that takes it away may ask the file client something, which would else wait
+   * for the door.
+   */
   const release = (c) => exclusively(c, async () => {
-    c.stream?.end()
-    c.stream = null
-    if (c.mounted) {
+    const unmount = async () => {
+      if (!c.mounted) return
       await location.unmount(c.name)
       c.mounted = false
     }
+    if (c.denied) await unmount()
+    c.stream?.end()
+    c.stream = null
+    await unmount()
     const door = c.door
     c.door = null
     await door?.server.stop()
@@ -733,8 +748,10 @@ function createConnections({ records, program, location, limits, host, shareTher
     if (!location.mac) return
     const { allowed } = await program.answer(ctx.dir, ['look', location.entry(c.name)], { signal: c.abort.signal, timeoutMs: 0 })
       .catch(() => ({ allowed: true }))
+    // A look cut off because the connection is being given up is no answer: what was last known stays, for `release`.
+    if (c.abort.signal.aborted) return
     c.denied = allowed === false
-    if (c.denied && !c.abort.signal.aborted) {
+    if (c.denied) {
       setTimeout(() => { if (c.denied && c.stream) void look(ctx, c) }, limits.lookAgainMs).unref()
     }
   }

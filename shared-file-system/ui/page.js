@@ -284,6 +284,7 @@ function stopPart(share) {
 const NAME_REFUSALS = { missing: 'nameMissing', invalid: 'nameInvalid', inUse: 'nameInUse' };
 const FOLDER_REFUSALS = {
   missing: 'folderMissing', notFull: 'notFull', sharedLocation: 'sharedLocation', systemDisk: 'systemDisk', wholeDisk: 'wholeDisk',
+  networkDrive: 'networkDrive',
   noDisk: 'noDisk', system: 'system', keys: 'keys', containsKeys: 'containsKeys', notWritable: 'notWritable',
 };
 /** The part answers why, as a code and its values. */

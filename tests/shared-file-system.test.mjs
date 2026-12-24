@@ -33,7 +33,7 @@ if (command === 'check') {
   else if (refused) out({ refused })
   else out({ exists: fs.existsSync(folder), disk: 'BigDisk', freeBytes: 1000, sizeBytes: 2000, volume: 'vol-1' })
 } else if (command === 'disks') out(read('disks.json', []))
-else if (command === 'look') out({ allowed: !fs.existsSync(path.join(fake, 'denied')) })
+else if (command === 'look') setTimeout(() => out({ allowed: !fs.existsSync(path.join(fake, 'denied')) }), read('look-takes.json', 0))
 else {
   const socket = args[1]
   let input = '', settings = null, last = ''
@@ -65,13 +65,17 @@ else {
 
 const script = (body) => `#!/bin/sh\n${body}\n`
 const TOOLS = {
-  // macOS: the system's mount list, mount_nfs, umount and the password window.
+  // macOS: the system's mount list, mount_nfs, umount, the disk service and the password window.
   'mount-list': 'cat "$HOME/fake/mounts" 2>/dev/null; echo "/dev/disk3s1 on / (apfs, local)"',
   mount_nfs: `if [ -f "$HOME/fake/mount-fails" ]; then echo "mount_nfs: can't mount $3" >&2; exit 1; fi
 echo "$3 on $4 (nfs, nodev, nosuid)" >> "$HOME/fake/mounts"
 echo "$2 $3 $4" >> "$HOME/fake/mount-calls"`,
   'umount-mac': `echo "$*" >> "$HOME/fake/umount-calls"
+if [ -f "$HOME/fake/umount-blocked" ]; then echo "umount: unmount($2): Operation not permitted" >&2; exit 1; fi
 grep -v " on $2 (" "$HOME/fake/mounts" > "$HOME/fake/mounts.new"; mv "$HOME/fake/mounts.new" "$HOME/fake/mounts"`,
+  diskutil: `echo "$*" >> "$HOME/fake/diskutil-calls"
+if [ -f "$HOME/fake/diskutil-blocked" ]; then echo "Unmount failed for $3" >&2; exit 1; fi
+grep -v " on $3 (" "$HOME/fake/mounts" > "$HOME/fake/mounts.new"; mv "$HOME/fake/mounts.new" "$HOME/fake/mounts"`,
   osascript: `echo "$2" >> "$HOME/fake/osascript-calls"
 if [ -f "$HOME/fake/close-password" ]; then rm "$HOME/fake/close-password"; echo "execution error: User canceled. (-128)" >&2; exit 1; fi
 commands=$(printf '%s' "$2" | sed 's/^do shell script "//; s/" with prompt .*$//; s# && /usr/sbin/chown [^&]*##')
@@ -115,6 +119,8 @@ after(async () => {
 })
 afterEach(async () => {
   for (const computer of computers ?? []) {
+    // A test that failed may have left a folder nothing can take away: its stream would then keep the run alive.
+    for (const file of ['umount-blocked', 'diskutil-blocked']) await fs.rm(path.join(computer.fake, file), { force: true })
     await computer.part.stop(computer.ctx)
     await fs.chmod(computer.host.root, 0o755).catch(() => {})
   }
@@ -190,6 +196,7 @@ async function computer(world, name, { platform = 'darwin-arm64', installed = tr
     helperDir: path.join(at, 'lib'), sudoers: path.join(at, 'sudoers'), toolPath: `${tools}:/usr/bin:/bin:/usr/sbin:/sbin`,
     mountinfo: path.join(fake, 'mountinfo'), sudo: path.join(tools, 'sudo'), osascript: path.join(tools, 'osascript'),
     mount: path.join(tools, 'mount-list'), mountNfs: path.join(tools, 'mount_nfs'), umount: path.join(tools, 'umount-mac'),
+    diskutil: path.join(tools, 'diskutil'),
   }
   const logs = []
   const told = []
@@ -598,6 +605,84 @@ test('Disconnect removes the mount and the empty folder; the files stay there', 
   assert.ok((await fs.stat(folder)).isDirectory())
 })
 
+/** A connection this computer's macOS refuses: "Don't Allow". `ends` says, for each stream it then ends, whether the
+ *  folder was still mounted at that moment. */
+async function refusedByMacos() {
+  const made = await connected()
+  const { laptop, office } = made
+  const ends = []
+  const nodes = laptop.ctx.ownNodes
+  const mounts = () => fsSync.readFileSync(path.join(laptop.fake, 'mounts'), 'utf8')
+  laptop.ctx.ownNodes = { ...nodes, async open(...args) {
+    const answer = await nodes.open(...args)
+    if (!answer.ok) return answer
+    const { end } = answer.connection
+    answer.connection.end = () => {
+      ends.push(mounts().includes(` on ${path.join(laptop.host.root, 'projects')} (`))
+      end()
+    }
+    return answer
+  } }
+  await laptop.control('denied', true)
+  await laptop.restart()
+  await rowState(laptop, office, 'notAllowedHere')
+  return { ...made, ends }
+}
+const disconnect = (laptop, office) => laptop.act('disconnect', { nodeId: office.nodeId, name: 'projects' })
+async function assertGone(laptop) {
+  assert.equal(await mounted(laptop, 'projects'), false)
+  await assert.rejects(fs.lstat(path.join(laptop.host.root, 'projects')), { code: 'ENOENT' })
+  assert.deepEqual(await laptop.json('connections.json'), [])
+}
+
+test('a folder macOS keeps umount from is taken away by the disk service, before the stream ends', async () => {
+  const { office, laptop, ends } = await refusedByMacos()
+  await laptop.control('umount-blocked', true)
+  await disconnect(laptop, office)
+  await assertGone(laptop)
+  assert.match(await laptop.read('diskutil-calls'), /^unmount force .*projects\n$/)
+  assert.deepEqual(ends, [false])
+})
+
+test('a refused folder is unmounted before its stream ends; an allowed one after', async () => {
+  const { office, laptop, ends } = await refusedByMacos()
+  await disconnect(laptop, office)
+  await assertGone(laptop)
+  assert.deepEqual(ends, [false])
+  assert.equal(await laptop.read('diskutil-calls'), '', 'umount was enough')
+
+  await fs.rm(path.join(laptop.fake, 'denied'))
+  await rowState(laptop, office, 'available')
+  await laptop.act('connect', { nodeId: office.nodeId, name: 'projects' })
+  await rowState(laptop, office, 'connected')
+  await disconnect(laptop, office)
+  await assertGone(laptop)
+  assert.deepEqual(ends, [false, true])
+})
+
+test('a folder neither way takes away is said, and Disconnect stays there to press again', async () => {
+  const { office, laptop, ends } = await refusedByMacos()
+  await laptop.control('umount-blocked', true)
+  await laptop.control('diskutil-blocked', true)
+  // While macOS refuses, the folder is looked at every few seconds. Disconnect is pressed during such a look, which is
+  // cut off: that is no answer, and the folder stays a refused one for the next press.
+  const looks = async () => (await laptop.read('calls.log')).split('\n').filter((line) => line.startsWith('look ')).length
+  await laptop.control('look-takes.json', 300)
+  const before = await looks()
+  await until(async () => await looks() > before, 'a look')
+  await assert.rejects(disconnect(laptop, office), /unmounting failed/)
+  assert.equal((await laptop.row(office)).state, 'notAllowedHere')
+  assert.equal(await mounted(laptop, 'projects'), true)
+  assert.equal((await laptop.json('connections.json')).length, 1)
+  assert.deepEqual(ends, [], 'the stream stays')
+
+  await delay(4 * FAST.lookAgainMs)
+  await fs.rm(path.join(laptop.fake, 'diskutil-blocked'))
+  await disconnect(laptop, office)
+  await assertGone(laptop)
+  assert.deepEqual(ends, [false])
+})
+
 test('Turn off unmounts and unlinks and keeps the records; Turn on brings both back without a password', async () => {
   const { office, laptop } = await connected()
   await laptop.stop()
@@ -625,6 +710,16 @@ test('what a killed node left mounted is unmounted before anything is connected 
   await rowState(laptop, office, 'connected')
   assert.match(await laptop.read('umount-calls'), /-f .*projects\n.*/s)
   assert.equal((await laptop.read('mounts')).includes('/dead'), false)
+
+  // macOS may keep umount from what a killed node left, too.
+  await laptop.stop()
+  await fs.writeFile(path.join(laptop.fake, 'mounts'), `127.0.0.1:/dead on ${path.join(laptop.host.root, 'projects')} (nfs)\n`)
+  await laptop.control('umount-blocked', true)
+  await laptop.start()
+  await rowState(laptop, office, 'connected')
+  assert.equal((await laptop.read('mounts')).includes('/dead'), false)
+  assert.match(await laptop.read('diskutil-calls'), /^unmount force .*projects\n/)
+  await fs.rm(path.join(laptop.fake, 'umount-blocked'))
 })
 
 test('asked before it has started, a computer answers from its record, never "no share"', async () => {

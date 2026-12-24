@@ -17,6 +17,7 @@ const TEXT = {
     sharedLocation: '{root} is where shared folders appear. Choose another folder.',
     systemDisk: '/ is the whole system disk. Choose a folder of your own.',
     wholeDisk: '{path} is a whole disk. Choose a folder on it, for example {example}.',
+    networkDrive: '{path} is on a network drive. Choose a folder on a disk of this computer.',
     noDisk: 'No disk is connected at {mount}. Connect it first, then share a folder on it.',
     system: '{path} is a system folder. Choose a folder of your own.',
     keys: '{path} holds keys or passwords. It can’t be shared.',
@@ -27,7 +28,7 @@ const TEXT = {
     nameInUse: '{computer} already shares a folder named {name}. Choose another name.',
 
     // why Share or Connect failed
-    where: 'System Settings → Privacy & Security → Files and Folders → AutoByteus',
+    where: 'System Settings → Privacy & Security → Files & Folders → AutoByteus',
     macosOn: 'macOS on {computer}',
     notAllowed: '{macOS} doesn’t let AutoByteus use {disk}. Allow it in {where}.',
     nameUsedByOther: '{ThisMac} already uses a folder named {name}, from {computer}. Disconnect that one to free the name.',
@@ -100,6 +101,7 @@ const TEXT = {
     sharedLocation: '{root} 是共享文件夹出现的位置。请选择其他文件夹。',
     systemDisk: '/ 是整个系统磁盘。请选择你自己的文件夹。',
     wholeDisk: '{path} 是整个磁盘。请选择其中的一个文件夹，例如 {example}。',
+    networkDrive: '{path} 位于网络磁盘上。请选择这台电脑的磁盘上的文件夹。',
     noDisk: '{mount} 处没有连接磁盘。请先连接磁盘，再共享其中的文件夹。',
     system: '{path} 是系统文件夹。请选择你自己的文件夹。',
     keys: '{path} 存放着密钥或密码，不能共享。',

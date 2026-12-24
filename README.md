@@ -149,9 +149,9 @@ answers the other computers through `fromOwnNode`; an older AutoByteus shows "Ne
 
 The files travel as NFS version 3 between programs on loopback: `autobyteus-file-server share` serves the folder on the
 sharing computer, and `door` on each connecting computer is a loopback port that AutoByteus's stream joins to it. The
-system's own NFS client mounts it. Nothing listens on a network for it. A whole disk, a system folder, a place of keys
-or passwords, and a folder that contains one are never shared (the program's `check` decides). The page's sentences are
-in `ui/words.js`; the part answers codes and values.
+system's own NFS client mounts it. Nothing listens on a network for it. A whole disk, a system folder, a folder on a
+network drive, a place of keys or passwords, and a folder that contains one are never shared (the program's `check`
+decides). The page's sentences are in `ui/words.js`; the part answers codes and values.
 
 **The one administrator step**, once on each computer, when it is first needed:
 
@@ -164,8 +164,11 @@ in `ui/words.js`; the part answers codes and values.
 
 The node's records are `share.json` (the name, the folder, its disk and a secret, mode 0600) and `connections.json`.
 Turn off unmounts and keeps them. Remove unmounts and deletes them; the files stay where they are, and so does the
-one-time setup. To undo that by hand, after Remove, with nothing shared or connected (`rmdir` refuses a folder that
-still holds anything):
+one-time setup. On a Mac a folder that `umount` did not take away (macOS can refuse AutoByteus that once its user chose
+"Don't Allow") is unmounted by macOS's disk service (`diskutil unmount force`).
+
+To undo the setup by hand, after Remove, with nothing shared or connected (`rmdir` refuses a folder that still holds
+anything):
 
 ```
 sudo rm -r /Volumes/autobyteus-files/.skills && sudo rmdir /Volumes/autobyteus-files          # macOS and Linux
