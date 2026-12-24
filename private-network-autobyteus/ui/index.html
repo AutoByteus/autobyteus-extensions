@@ -14,9 +14,11 @@ p{margin:0}
 .part{display:flex;flex-direction:column;gap:8px;align-items:flex-start;max-width:600px}
 .wide{width:100%}
 .text{color:#374151}
-input,select{font:inherit;font-size:14px;color:#111827;background:#fff;border:1px solid #d1d5db;border-radius:6px;padding:8px 12px;min-width:0}
-input:focus,select:focus,button:focus-visible{outline:2px solid #3b82f6;outline-offset:1px}
+input,select,textarea{font:inherit;font-size:14px;color:#111827;background:#fff;border:1px solid #d1d5db;border-radius:6px;padding:8px 12px;min-width:0}
+input:focus,select:focus,textarea:focus,button:focus-visible{outline:2px solid #3b82f6;outline-offset:1px}
 .mono{font-family:ui-monospace,SFMono-Regular,Menlo,Monaco,Consolas,"Liberation Mono",monospace;font-size:13px}
+/* The whole command is read before it is run: it wraps instead of scrolling. */
+textarea.mono{resize:none;word-break:break-all;field-sizing:content;line-height:1.5}
 button{font:inherit;font-size:14px;font-weight:500;border-radius:6px;padding:8px 16px;cursor:pointer;border:1px solid transparent;transition:background-color .15s;white-space:nowrap}
 .primary{background:#2563eb;color:#fff}.primary:hover{background:#1d4ed8}
 .secondary{background:#fff;color:#374151;border-color:#d1d5db}.secondary:hover{background:#f9fafb}

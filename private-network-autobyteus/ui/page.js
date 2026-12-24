@@ -83,7 +83,7 @@ const joinField = () => `${error('join')}<div class="row wide"><input id="code" 
 
 /** Not set up: start it here, or join one. */
 function notSetUp() {
-  const cloud = ui.cloud ? `<div class="panel"><p class="text">${h('cloudText')}</p><input id="command" class="mono wide" readonly aria-label="${h('command')}" value="${esc(COMMAND)}">${error('copy')}<div class="row">${button('copyCommand', 'secondary', ui.copied ? 'copied' : 'copy')}</div></div>` : '';
+  const cloud = ui.cloud ? `<div class="panel"><p class="text">${h('cloudText')}</p><textarea id="command" class="mono wide" rows="4" readonly spellcheck="false" aria-label="${h('command')}">${esc(COMMAND)}</textarea>${error('copy')}<div class="row">${button('copyCommand', 'secondary', ui.copied ? 'copied' : 'copy')}</div></div>` : '';
   return `<div class="part"><h3>${h('startTitle')}</h3><p class="text">${h('startText')}</p>${error('start')}${button('start', 'primary', 'start', 'starting')}
     ${fold('cloud', ui.cloud, 'cloudLink', ' link')}${cloud}</div>
     <hr><div class="part"><h3>${h('joinTitle')}</h3><p class="text">${h('joinText')}</p>${joinField()}</div>`;
@@ -249,21 +249,25 @@ function draw() {
 
 // ---------------------------------------------------------------- keeping up
 let asking = false;
+let askAgain = false;
 let cardSaid = '';
 async function refresh() {
-  if (asking) return;
+  // An answer already under way may be from before what was just done: it is asked again.
+  if (asking) { askAgain = true; return; }
   asking = true;
-  try {
-    view = await call('page');
-    ui.off = false;
-    ui.unanswered = false;
-  } catch (failure) {
-    // Turned off is its own screen; any other failure keeps what is shown and the next turn asks again.
-    if (failure.code === 'EXTENSION_OFF') ui.off = true;
-    else ui.unanswered = true;
-  } finally {
-    asking = false;
-  }
+  do {
+    askAgain = false;
+    try {
+      view = await call('page');
+      ui.off = false;
+      ui.unanswered = false;
+    } catch (failure) {
+      // Turned off is its own screen; any other failure keeps what is shown and the next turn asks again.
+      if (failure.code === 'EXTENSION_OFF') ui.off = true;
+      else ui.unanswered = true;
+    }
+  } while (askAgain);
+  asking = false;
   const code = view?.lastCode;
   if (ui.panel === 'computer' && ui.code && code?.id === ui.code.id && code.joined) ui.joined = code.joined;
   // The card reads the list now when what it says may have changed.
@@ -289,6 +293,7 @@ async function run(id, key, work) {
   draw();
   try { await work(); } catch (failure) { ui.error[key] = sentenceOf(failure); }
   ui.busy = '';
+  draw();
   await refresh();
 }
 const closePanel = () => {
@@ -405,7 +410,7 @@ const ON = {
 };
 
 root.addEventListener('click', (event) => {
-  if (event.target.matches('input[readonly]')) { event.target.select(); return; }
+  if (event.target.matches('[readonly]')) { event.target.select(); return; }
   const pressed = event.target.closest('button,input[type=checkbox]');
   if (!pressed) return;
   if (pressed.dataset.remove) { ui.ask = pressed.dataset.remove; ui.renew = null; delete ui.error.remove; }
