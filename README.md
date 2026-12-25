@@ -149,9 +149,9 @@ answers the other computers through `fromOwnNode`; an older AutoByteus shows "Ne
 
 The files travel as NFS version 3 between programs on loopback: `autobyteus-file-server share` serves the folder on the
 sharing computer, and `door` on each connecting computer is a loopback port that AutoByteus's stream joins to it. The
-system's own NFS client mounts it. Nothing listens on a network for it. A whole disk, a system folder, a place of keys
-or passwords, and a folder that contains one are never shared (the program's `check` decides). The page's sentences are
-in `ui/words.js`; the part answers codes and values.
+system's own NFS client mounts it. Nothing listens on a network for it. A whole disk, a system folder, a folder on a
+network drive, a place of keys or passwords, and a folder that contains one are never shared (the program's `check`
+decides). The page's sentences are in `ui/words.js`; the part answers codes and values.
 
 **The one administrator step**, once on each computer, when it is first needed:
 
@@ -164,8 +164,15 @@ in `ui/words.js`; the part answers codes and values.
 
 The node's records are `share.json` (the name, the folder, its disk and a secret, mode 0600) and `connections.json`.
 Turn off unmounts and keeps them. Remove unmounts and deletes them; the files stay where they are, and so does the
-one-time setup. To undo that by hand, after Remove, with nothing shared or connected (`rmdir` refuses a folder that
-still holds anything):
+one-time setup, with an empty, locked folder for each share that was connected then.
+
+On a Mac a folder that `umount` did not take away (macOS can refuse AutoByteus that once its user chose "Don't Allow")
+is unmounted by macOS's disk service (`diskutil unmount force`). For a few minutes macOS can then also refuse to remove
+the empty folder and to mount there again. Disconnect and Dismiss end the connection all the same, and the folder goes at
+a later start or is used again. A connection that waits for its mount says "Not allowed by macOS" and goes on by itself.
+
+To undo the setup by hand, after Remove, with nothing shared or connected (`rmdir` refuses a folder that still holds
+anything, so remove an empty folder a share left first):
 
 ```
 sudo rm -r /Volumes/autobyteus-files/.skills && sudo rmdir /Volumes/autobyteus-files          # macOS and Linux
@@ -192,8 +199,8 @@ be ejected until sharing stops. After AutoByteus crashes on Linux, a program ins
 A terminal opened before the folder is there must be opened again. Over the internet, git and many small files are
 slow.
 
-`PROGRAM_SHA256` in `shared-file-system/server/index.mjs` pins each platform's archive of the program release `v0.3.0`.
-Until that release exists the pins are placeholders and an install refuses before downloading anything. A developer's
+`PROGRAM_SHA256` in `shared-file-system/server/index.mjs` pins each platform's archive of the program release `v0.3.0`,
+copied from that release's `SHA256SUMS`; an install refuses an archive that does not match. A developer's
 own build: set `AUTOBYTEUS_FILE_SERVER_PROGRAM_URL` in the node's environment, read at each install, to a folder (an
 `http(s)` URL or a local path) holding the archives and their `SHA256SUMS`, the release's own layout.
 
