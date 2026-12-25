@@ -3,7 +3,8 @@
 //
 //   node scripts/pack.mjs <id> [--expect-version <x.y.z>]
 //
-// The package holds extension.json, server/index.mjs and ui/** (contract §2), sorted, with fixed owner, time and modes.
+// The package holds extension.json, server/index.mjs (from contract version 7 all of server/**) and ui/** (contract §2),
+// sorted, with fixed owner, time and modes.
 // --expect-version (the release workflow passes the tag's version) refuses a tag that does not match extension.json.
 import { createHash } from 'node:crypto'
 import fs from 'node:fs/promises'

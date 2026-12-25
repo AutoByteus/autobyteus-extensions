@@ -2,7 +2,7 @@
 
 AutoByteus's extensions: optional capabilities a node installs from Settings → Extensions. This repository holds every
 extension's package (one folder per extension) and the catalog AutoByteus trusts. AutoByteus installs only the
-extensions this catalog lists, signed with AutoByteus's catalog key (the extension contract, versions 1 to 6:
+extensions this catalog lists, signed with AutoByteus's catalog key (the extension contract, versions 1 to 7:
 AutoByteus's `autobyteus-server-ts/docs/modules/extensions.md`).
 
 Rule for every extension: anything valuable lives in the program it downloads or a service AutoByteus runs, never in
@@ -13,6 +13,7 @@ the package here, which is readable on every computer that installs it.
 ```
 <id>/extension.json     its description (contract §1)
 <id>/server/index.mjs   its server part, one self-contained ES module, Node built-ins only (§4)
+<id>/server/*           from contract version 7, more program files that index.mjs starts
 <id>/ui/index.html      its page; may load classic scripts, stylesheets and images next to it in ui/ (§2, §5)
 catalog.json            the catalog: each entry is an extension.json plus packageUrl and sha256 (§3)
 catalog-public-key.pem  the public half of the catalog signing key (the one AutoByteus builds in)
@@ -27,6 +28,7 @@ scripts/                pack, check-catalog, sign-catalog
 | AutoByteus VPN (`private-network-autobyteus`) | every node | the AutoByteus VPN program (pinned 0.1.0, `AutoByteus/autobyteus-tailscale`, tag `vpn-v0.1.0`): the owner's own VPN, its server or a computer that joined it; `provides: "private-network"`, `ownerRun`, contract version 6 |
 | Computer Engine (`computer-engine`) | nodes outside containers on Apple silicon Macs or Linux x86_64 | about 1 GB on Mac or 0.90 GiB on Linux, each file pinned by SHA-256: Lima 2.3.1, the Ubuntu 26.04 cloud image, Docker Engine and CLI 29.10.2; about 4 GB of disk after Install, growing with computers' images to 100 GB at most, freed by Remove; `provides: "computer-engine"`, contract version 4 |
 | Shared File System (`shared-file-system`) | Macs and Linux computers not in a container | the AutoByteus file server (pinned 0.3.0, `AutoByteus/autobyteus-file-server`); `provides: "shared-file-system"`, contract version 5 |
+| Desktop Control (`desktop-control`) | nodes outside containers on Linux x64, for GNOME on Wayland | nothing: it uses what a standard Ubuntu desktop has and names a missing package; `provides: "desktop-control"`, contract version 7 |
 
 ### Voice Input
 
@@ -227,6 +229,38 @@ copied from that release's `SHA256SUMS`; an install refuses an archive that does
 own build: set `AUTOBYTEUS_FILE_SERVER_PROGRAM_URL` in the node's environment, read at each install, to a folder (an
 `http(s)` URL or a local path) holding the archives and their `SHA256SUMS`, the release's own layout.
 
+### Desktop Control (`desktop-control`): an agent sees and operates the user's desktop
+
+Contract version 7 (autobyteus-60): the role `desktop-control`, and program files under `server/` besides `index.mjs`.
+AutoByteus core gives the agents that have them six desktop tools and calls the part's `view` and `act`; an older
+AutoByteus shows "Needs a newer AutoByteus". The part never downloads or installs anything.
+
+`server/index.mjs` owns the permission, the one run that uses the desktop, the pictures and the page's actions.
+`server/desktop_session.py` (with `desktop_bus.py` and `desktop_clipboard.py`) is started with the system's
+`/usr/bin/python3 -I -B` and speaks only the desktop's portals (RemoteDesktop, ScreenCast, Clipboard) and its
+permission store; its header lists the messages between the two. It needs `python3-gi`, `gir1.2-gstreamer-1.0`,
+`gstreamer1.0-pipewire`, `gstreamer1.0-plugins-base`, `gir1.2-gdkpixbuf-2.0` and `xdg-desktop-portal-gnome`; a standard
+Ubuntu desktop has them. It also needs `xdg-desktop-portal` 1.19.4 or newer, the first with the app registry: an older
+desktop, Ubuntu 24.04 among them, shows "not supported".
+
+- **Permission.** The user answers GNOME's own window once. The part keeps the desktop's restore token in
+  `ctx.dir/permission.json` (mode 0600). Forget permission and Remove delete it from the desktop's store too.
+- **App id.** The desktop keeps the permission under an app id, which it would otherwise take from whatever started the
+  node. The session program registers `com.autobyteus.DesktopControl` instead, so that a node started another way, or
+  updated, does not have to ask again. The desktop accepts the id only while its app file is there, so the part writes
+  `~/.local/share/applications/com.autobyteus.DesktopControl.desktop` (under `XDG_DATA_HOME` when that is set) before
+  every session: its one file outside `ctx.dir`, hidden from the app menu and deleted on Remove. If it cannot be written
+  or the id is refused, the call fails and the permission stays.
+- **Use.** One run at a time. A session ends after 2 minutes without a call, and when the screen locks. The stop sign in
+  GNOME's top bar and the card's Stop both stop control until the user presses Resume, also across restarts.
+  Before an action sends anything, the shared screen is read once: if it has changed (size, scale, orientation) or is
+  gone, nothing is sent and the agent is told to look again. The next look opens a new session, or says that the screen
+  is no longer there.
+- **What is kept.** Pictures are in `ctx.dir/pictures` (mode 0600), deleted after 24 hours and when the extension starts
+  or stops. Typed text and the token are never logged.
+- **Typing** pastes through the clipboard, which keeps any text exact on every keyboard layout, and puts the user's
+  previous clipboard text back.
+
 ## Tests
 
 `npm test` (Node 22, no dependencies): the Voice Input, Tailscale and Computer Engine server parts against scripted
@@ -240,6 +274,9 @@ check the exact shares on start and after an access change. For the Mac setup an
 the AC-A5 test optionally runs `limactl validate` when `TEST_LIMACTL` points to the verified Lima
 2.3.1 binary (absolute path). Validate Linux output separately with the pinned Linux parser.
 Validation checks the description, not whether the VM boots or the guest has working networking.
+
+`npm test` runs Desktop Control's server part against a scripted session program. Its session program is proved against
+a real GNOME in a container, on request: see `TESTING.md`.
 
 ## Releasing
 
@@ -282,6 +319,10 @@ entry: its `extension.json` fields (`provides` included) plus `packageUrl` and `
 `autobyteus-nfs` is renamed with it) → fill `PROGRAM_SHA256` from that release's `SHA256SUMS` → release the package
 (`shared-file-system-v1.0.0`) → its catalog entry and the catalog. A package whose `PROGRAM_SHA256` still holds
 placeholders is never released.
+
+**Desktop Control's order** (each step on the founder's word): the AutoByteus app that reads contract version 7
+(autobyteus-60) is released first; then the package (`desktop-control-v1.0.0`), then its catalog entry: its
+`extension.json` fields (`provides` included) plus `packageUrl` and `sha256` from that release.
 
 1. **A package.** Raise the version in `<id>/extension.json`, merge, then push the tag `<id>-v<version>` (for example
    `voice-input-v2.0.0`). The workflow *Release an extension* tests, packs and publishes `<id>-<version>.tar.gz` and

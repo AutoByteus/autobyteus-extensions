@@ -1,0 +1,252 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Desktop Control</title>
+<style>
+*{box-sizing:border-box}
+html,body{margin:0;background:transparent}
+body{font:14px/1.5 ui-sans-serif,system-ui,-apple-system,"Segoe UI",Roboto,"Helvetica Neue",Arial,"Noto Sans",sans-serif;color:#111827;-webkit-font-smoothing:antialiased}
+h3{margin:0;font-size:14px;line-height:20px;font-weight:600;color:#111827}
+p{margin:0}
+.stack{display:flex;flex-direction:column;gap:20px}
+.field{display:flex;flex-direction:column;gap:6px}
+.muted{color:#6b7280}
+.hint{font-size:12px;line-height:16px;color:#6b7280}
+textarea{font:inherit;color:#111827;background:#fff;border:1px solid #d1d5db;border-radius:6px;padding:8px 12px;resize:none;width:100%;overflow:hidden}
+.mono{font-family:ui-monospace,SFMono-Regular,Menlo,Monaco,Consolas,"Liberation Mono",monospace;font-size:12px;line-height:18px}
+textarea:focus,button:focus-visible{outline:2px solid #3b82f6;outline-offset:1px}
+button{font:inherit;font-size:14px;font-weight:500;border-radius:6px;padding:8px 16px;cursor:pointer;border:1px solid transparent;transition:background-color .15s}
+button:disabled{cursor:not-allowed;opacity:.6}
+.primary{background:#2563eb;color:#fff}
+.primary:hover:not(:disabled){background:#1d4ed8}
+.secondary{background:#fff;color:#374151;border-color:#d1d5db}
+.secondary:hover:not(:disabled){background:#f9fafb}
+.link{background:none;border:0;padding:0;color:#1d4ed8;font-size:14px;font-weight:500}
+.link:hover{color:#1e40af;text-decoration:underline}
+.row{display:flex;flex-wrap:wrap;align-items:center;gap:8px 16px}
+.error{font-size:14px;color:#b91c1c}
+.spin{display:inline-block;width:14px;height:14px;border-radius:50%;border:2px solid #bfdbfe;border-top-color:#1d4ed8;animation:spin 1s linear infinite;vertical-align:-2px}
+@keyframes spin{to{transform:rotate(360deg)}}
+@media (prefers-reduced-motion: reduce){.spin{animation:none;border-top-color:#bfdbfe;border-right-color:#1d4ed8}}
+.divider{height:1px;background:#e5e7eb;border:0;margin:0}
+.alert{display:flex;flex-direction:column;gap:4px;padding:12px 14px;border-radius:8px;background:#fffbeb;border:1px solid #fde68a;color:#78350f;font-size:14px;line-height:1.5;overflow-wrap:anywhere}
+.alert b{color:#78350f}
+.means{margin:0;padding-left:20px;display:flex;flex-direction:column;gap:4px;font-size:14px;color:#374151}
+</style>
+</head>
+<body>
+<!-- Desktop Control's own page (contract §5; autobyteus-60 card supplement). Every value comes from the extension's
+     actions; an extension that is turned off answers none, so the page says it is off. -->
+<div id="root" class="stack"><p class="muted"><span class="spin"></span> Loading…</p></div>
+<script>
+let seq = 0; const pending = {};
+function call(name, input) {
+  return new Promise((resolve, reject) => {
+    const id = String(++seq); pending[id] = { resolve, reject };
+    parent.postMessage({ id, call: name, input: input ?? null }, '*');
+  });
+}
+addEventListener('message', (event) => {
+  if (event.source !== parent) return;
+  const m = event.data || {}; const p = pending[m.id]; if (!p) return; delete pending[m.id];
+  m.ok ? p.resolve(m.output) : p.reject(new Error(m.error || 'The extension did not answer.'));
+});
+// The page tells its frame how tall it is (contract §5): no id, no reply.
+const tellHeight = () => parent.postMessage({ resize: { height: Math.ceil(document.documentElement.getBoundingClientRect().height) } }, '*');
+new ResizeObserver(tellHeight).observe(document.documentElement);
+const esc = (s) => String(s ?? '').replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+
+// The page's sentences. What goes into them is escaped by the caller.
+const EN = {
+  loading: 'Loading…',
+  off: 'Desktop Control is installed but turned off on this node.',
+  notAllowed: 'Not allowed yet',
+  pressAllow: 'Press Allow control. Your desktop then opens its own window:',
+  inWindow: 'In your desktop’s window:',
+  stepScreen: 'If you see several screens, click the one to share.',
+  stepInteraction: (word) => `Turn on <b>“${word}”</b>. It is off at first.`,
+  stepClipboard: (word) => `Leave <b>“${word}”</b> on. Agents type by pasting.`,
+  stepRemember: (word) => `Leave <b>“${word}”</b> ticked, so you are asked only once.`,
+  stepShare: (word) => `Press <b>“${word}”</b>.`,
+  allow: 'Allow control',
+  meansTitle: 'What this means',
+  means: [
+    'An agent sees everything on the screen you share. Pictures go to the company that runs its AI model and stay in that conversation.',
+    'The orange sign in the top bar shows that an agent is using the screen. Press it to stop.',
+    'Control ends after 2 minutes without use, and when the screen locks.',
+    'Only agents with the desktop tools can use it. The Computer Use Operator has them.',
+    'It does not protect you from a harmful program on this computer.',
+  ],
+  asking: 'Waiting for your answer',
+  notices: {
+    incomplete: ['Not everything was turned on', (words) => `Agents cannot work without ${list(words.map((word) => `“${word}”`))}. Press Allow control and turn ${words.length > 1 ? 'them' : 'it'} on.`],
+    cancelled: ['You did not allow it', (word) => `You pressed “${word}”. No agent can use the screen.`],
+    noAnswer: ['No answer', () => 'The window closed after 2 minutes. Press Allow control to open it again.'],
+    locked: ['The screen locked before you answered', () => 'Press Allow control to open the window again.'],
+    permissionGone: ['Your desktop no longer remembers your permission', () => 'Press Allow control to give it again.'],
+    screenGone: ['The screen you shared is not connected any more', () => 'Press Allow control and choose a screen again.'],
+    failed: ['That did not work', () => 'Your desktop could not open the window or answered with an error. Press Allow control to try again. The extension’s log has the details.'],
+  },
+  allowed: 'Allowed',
+  nobody: 'No agent is using the screen now.',
+  forget: 'Forget permission',
+  using: (name) => (name ? `${name} is using the screen` : 'An agent is using the screen'),
+  usingWhat: 'It can look, click and type until you stop it or it finishes.',
+  stop: 'Stop',
+  stopped: 'Stopped by you',
+  stoppedWhat: 'No agent can use the screen until you press Resume.',
+  resume: 'Resume',
+  missing: 'Something is missing',
+  missingCommand: (names) => `Desktop Control needs these system packages: ${names.join(', ')}. Run this command in a terminal, then check again:`,
+  missingNames: (names) => `Desktop Control needs: ${names.join(', ')}. Install ${names.length > 1 ? 'them' : 'it'} with your system’s package manager, then check again.`,
+  commandLabel: 'Install command',
+  check: 'Check again',
+  notSupported: 'Not available on this desktop',
+  notSupportedWhat: 'Desktop Control works on GNOME with Wayland, such as the standard Ubuntu desktop. This desktop is a different one or too old.',
+};
+const ZH = {
+  loading: '正在加载…',
+  off: '已安装桌面控制，但在此节点上已关闭。',
+  notAllowed: '尚未允许',
+  pressAllow: '请按“允许控制”。随后桌面系统会打开它自己的窗口：',
+  inWindow: '在桌面系统的窗口中：',
+  stepScreen: '如果看到多个屏幕，请点击要共享的那一个。',
+  stepInteraction: (word) => `打开<b>“${word}”</b>。它默认是关闭的。`,
+  stepClipboard: (word) => `保持<b>“${word}”</b>开启。智能体通过粘贴来输入文字。`,
+  stepRemember: (word) => `保持勾选<b>“${word}”</b>，这样只需询问你一次。`,
+  stepShare: (word) => `按<b>“${word}”</b>。`,
+  allow: '允许控制',
+  meansTitle: '这意味着什么',
+  means: [
+    '智能体能看到你所共享屏幕上的一切。截图会发送给运行其 AI 模型的公司，并保留在那次对话中。',
+    '顶部栏的橙色标志表示有智能体正在使用屏幕。点击它即可停止。',
+    '连续 2 分钟未使用，或屏幕锁定时，控制会结束。',
+    '只有带桌面工具的智能体才能使用它。Computer Use Operator 带有这些工具。',
+    '它不能保护你免受这台电脑上有害程序的侵害。',
+  ],
+  asking: '正在等待你的答复',
+  notices: {
+    incomplete: ['有些选项没有打开', (words) => `缺少${words.map((word) => `“${word}”`).join('、')}，智能体无法工作。请按“允许控制”并打开${words.length > 1 ? '它们' : '它'}。`],
+    cancelled: ['你没有允许', (word) => `你按了“${word}”。任何智能体都不能使用屏幕。`],
+    noAnswer: ['没有答复', () => '窗口在 2 分钟后关闭了。请按“允许控制”重新打开。'],
+    locked: ['屏幕在你答复前锁定了', () => '请按“允许控制”重新打开窗口。'],
+    permissionGone: ['桌面系统不再记得你的授权', () => '请按“允许控制”重新授权。'],
+    screenGone: ['你共享的屏幕已经断开', () => '请按“允许控制”并重新选择屏幕。'],
+    failed: ['没有成功', () => '桌面系统无法打开窗口，或返回了错误。请按“允许控制”重试。详细信息见该扩展的日志。'],
+  },
+  allowed: '已允许',
+  nobody: '目前没有智能体在使用屏幕。',
+  forget: '忘记授权',
+  using: (name) => (name ? `${name} 正在使用屏幕` : '有智能体正在使用屏幕'),
+  usingWhat: '在你停止它或它完成之前，它可以查看、点击和输入。',
+  stop: '停止',
+  stopped: '已被你停止',
+  stoppedWhat: '在你按“恢复”之前，任何智能体都不能使用屏幕。',
+  resume: '恢复',
+  missing: '缺少组件',
+  missingCommand: (names) => `桌面控制需要以下系统软件包：${names.join('、')}。请在终端中运行此命令，然后重新检查：`,
+  missingNames: (names) => `桌面控制需要：${names.join('、')}。请用系统的软件包管理器安装，然后重新检查。`,
+  commandLabel: '安装命令',
+  check: '重新检查',
+  notSupported: '此桌面不支持',
+  notSupportedWhat: '桌面控制适用于使用 Wayland 的 GNOME，例如标准的 Ubuntu 桌面。当前桌面是其他桌面，或版本过旧。',
+};
+const list = (items) => (items.length < 2 ? items.join('') : `${items.slice(0, -1).join(', ')} and ${items.at(-1)}`);
+
+const root = document.getElementById('root');
+// The card asks every 2 s: an agent starts and stops, and the user answers the desktop's window, outside this page.
+const POLL_MS = 2000;
+// `failure` is a button's error, kept until the next button; `unreached` is the poll's own.
+let T = EN; let status = null; let failure = ''; let unreached = ''; let off = false; let busy = false; let shown = '';
+
+const button = (action, label, kind) => `<button class="${kind}" data-action="${action}" ${busy ? 'disabled' : ''}>${label}</button>`;
+const block = (title, ...parts) => `<div class="field"><h3>${title}</h3>${parts.join('')}</div>`;
+const steps = (words) => `<ol class="means">${[T.stepScreen, T.stepInteraction(esc(words.interaction)), T.stepClipboard(esc(words.clipboard)), T.stepRemember(esc(words.remember)), T.stepShare(esc(words.share))].map((step) => `<li>${step}</li>`).join('')}</ol>`;
+const means = () => block(T.meansTitle, `<ul class="means">${T.means.map((item) => `<li>${item}</li>`).join('')}</ul>`);
+const divider = '<hr class="divider">';
+const alertBox = (title, text) => `<div class="alert" role="status"><b>${title}</b><span>${text}</span></div>`;
+
+function noticeOf({ kind, turnOn }, words) {
+  const [title, text] = T.notices[kind] ?? T.notices.failed;
+  const about = kind === 'incomplete' ? (turnOn ?? []).map((name) => esc(words[name])) : esc(words.cancel);
+  return alertBox(title, text(about));
+}
+
+function view(s) {
+  if (s.inUse) return `${alertBox(esc(T.using(s.agentName)), T.usingWhat)}<div class="row">${button('stop', T.stop, 'primary')}</div>`;
+  if (s.state === 'notAllowed') {
+    return `${s.notice ? noticeOf(s.notice, s.words) : ''}${block(T.notAllowed, `<p>${T.pressAllow}</p>`, steps(s.words))}<div class="row">${button('allow', T.allow, 'primary')}</div>${divider}${means()}`;
+  }
+  if (s.state === 'asking') return block(`<span class="spin"></span> ${T.asking}`, `<p>${T.inWindow}</p>`, steps(s.words));
+  if (s.state === 'allowed') {
+    return `${block(T.allowed, `<p>${T.nobody}</p>`)}<div class="row">${button('forget', T.forget, 'link')}</div>${divider}${means()}`;
+  }
+  if (s.state === 'stopped') {
+    return `${block(T.stopped, `<p>${T.stoppedWhat}</p>`)}<div class="row">${button('resume', T.resume, 'primary')}${button('forget', T.forget, 'link')}</div>`;
+  }
+  if (s.state === 'needs') {
+    const names = s.missing.map(esc);
+    const how = s.command
+      ? `<p>${T.missingCommand(names)}</p><textarea class="mono" rows="1" readonly aria-label="${T.commandLabel}">${esc(s.command)}</textarea>`
+      : `<p>${T.missingNames(names)}</p>`;
+    return `${block(T.missing, how)}<div class="row">${button('check', T.check, 'secondary')}</div>`;
+  }
+  return block(T.notSupported, `<p>${T.notSupportedWhat}</p>`);
+}
+
+// A long command takes as many lines as it needs.
+function fitCommand() {
+  const command = root.querySelector('textarea');
+  if (!command) return;
+  command.style.height = 'auto';
+  command.style.height = `${command.scrollHeight + 2}px`;
+}
+addEventListener('resize', fitCommand);
+
+// Redrawn only when something changed, so that a selection or a focused button stays.
+function draw() {
+  const error = (message) => (message ? `<p class="error" role="alert">${esc(message)}</p>` : '');
+  let html;
+  if (off) html = `<p class="muted">${T.off}</p>`;
+  else if (status) html = view(status) + error(failure);
+  else html = error(unreached) || `<p class="muted"><span class="spin"></span> ${T.loading}</p>`;
+  if (html === shown) return;
+  shown = html; root.innerHTML = html; fitCommand();
+}
+
+async function ask(name) {
+  try {
+    status = await call(name); off = false; unreached = '';
+  } catch (error) {
+    off = /is turned off on this node\.$/.test(error.message);
+    if (name === 'status') { status = null; unreached = error.message; } else failure = error.message;
+  }
+  draw();
+}
+
+root.addEventListener('click', async (event) => {
+  const action = event.target.closest('button[data-action]')?.dataset.action;
+  if (!action || busy) return;
+  busy = true; failure = ''; draw();
+  await ask(action);
+  busy = false; draw();
+});
+
+// The app's language, sent once by AutoByteus when the page loads (contract §5).
+addEventListener('message', (event) => {
+  if (event.source !== parent || !event.data || typeof event.data.locale !== 'string') return;
+  document.documentElement.lang = event.data.locale;
+  T = event.data.locale === 'zh-CN' ? ZH : EN;
+  draw();
+});
+
+draw();
+ask('status');
+// Not while a button's action runs (it answers with the new status) or while the page is hidden.
+setInterval(() => { if (!busy && !document.hidden) ask('status'); }, POLL_MS);
+document.addEventListener('visibilitychange', () => { if (!document.hidden && !busy) ask('status'); });
+</script>
+</body>
+</html>

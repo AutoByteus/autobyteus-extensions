@@ -1,0 +1,18 @@
+{
+  "id": "desktop-control",
+  "name": "Desktop Control",
+  "description": "Let an agent look at this computer's screen, click and type for you, once you have allowed it in your desktop's own window. For GNOME on Wayland, such as the standard Ubuntu desktop. Nothing to download.",
+  "version": "1.0.0",
+  "contractVersion": 7,
+  "offeredOn": "every-node",
+  "provides": "desktop-control",
+  "platforms": [
+    "linux-x64"
+  ],
+  "translations": {
+    "zh-CN": {
+      "name": "桌面控制",
+      "description": "让智能体查看这台电脑的屏幕、替你点击和输入，前提是你先在桌面系统自己的窗口中允许。适用于使用 Wayland 的 GNOME，例如标准的 Ubuntu 桌面。无需下载。"
+    }
+  }
+}
