@@ -2,7 +2,7 @@
   "id": "private-network-own-vpn",
   "name": "Your VPN",
   "description": "Use the VPN this computer is already on, such as WireGuard or OpenVPN. Your VPN app keeps the connection; AutoByteus only uses it and is never opened to the internet. Nothing to download.",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "contractVersion": 2,
   "offeredOn": "every-node",
   "provides": "private-network",

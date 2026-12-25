@@ -1,9 +1,10 @@
-// The extension package layout and description rules (AutoByteus extension contract, versions 1 to 5, §1 and §2).
+// The extension package layout and description rules (AutoByteus extension contract, versions 1 to 6, §1 and §2).
 import fs from 'node:fs/promises'
 import path from 'node:path'
 
 export const DESCRIPTION_FIELDS = [
-  'id', 'name', 'description', 'version', 'contractVersion', 'offeredOn', 'provides', 'networkKind', 'needsHostNetwork', 'platforms', 'translations',
+  'id', 'name', 'description', 'version', 'contractVersion', 'offeredOn', 'provides', 'networkKind', 'needsHostNetwork', 'ownerRun', 'platforms',
+  'translations',
 ]
 
 /** Checks an `extension.json` the way AutoByteus reads it; returns the description. */
@@ -22,6 +23,10 @@ export function checkDescription(description, where) {
   }
   if (description?.needsHostNetwork !== undefined && (typeof description.needsHostNetwork !== 'boolean' || description.contractVersion < 2)) {
     problems.push('needsHostNetwork')
+  }
+  // Version 6 (autobyteus-945): a network whose server is one of the owner's computers, set up on the extension's page.
+  if (description?.ownerRun !== undefined && (typeof description.ownerRun !== 'boolean' || description.provides !== 'private-network' || description.contractVersion < 6)) {
+    problems.push('ownerRun')
   }
   // A role a node fills (autobyteus-661); `computer-engine` needs contract version 4 (autobyteus-808: `start`'s folders
   // carry `mountPoint`), so an older AutoByteus, which would send the broad roots, shows "Needs a newer AutoByteus".
