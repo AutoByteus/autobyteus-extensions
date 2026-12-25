@@ -21,10 +21,10 @@ import { gunzipSync } from 'node:zlib'
  */
 export const PROGRAM_VERSION = '0.3.0'
 export const PROGRAM_SHA256 = Object.freeze({
-  'darwin-arm64': 'not released yet',
-  'darwin-x64': 'not released yet',
-  'linux-x64': 'not released yet',
-  'linux-arm64': 'not released yet',
+  'darwin-arm64': '4aa1d01276bd5294bfa727aaf5e6e2db29f45217a6880d086046c31406f04ea3',
+  'darwin-x64': '4b1ded2a59630190b58f242f2c83fb57c287aa213002b774e4b15a70100b79b6',
+  'linux-x64': 'ce4cc283897d1c33877d7a71c8b71aaf69a5bf638486d9fde7677740dfa3f83e',
+  'linux-arm64': 'a42f13bc1ab9e86e1486f5dfed0f3d5b210a5b62b8a4fbd23b579d0db2cec837',
 })
 const RELEASE_URL = `https://github.com/AutoByteus/autobyteus-file-server/releases/download/v${PROGRAM_VERSION}`
 /** An extension developer's own program build: a folder (http(s) URL or local path) with the archives and SHA256SUMS. */
@@ -69,6 +69,7 @@ export function thisComputer() {
     mount: '/sbin/mount',
     mountNfs: '/sbin/mount_nfs',
     umount: '/sbin/umount',
+    diskutil: '/usr/sbin/diskutil',
   }
 }
 
@@ -393,19 +394,22 @@ function createLocation(host, limits) {
     return next
   }
 
-  /** The entries that are mounted, from the system's own list: a lost mount is never touched to find out. */
+  /**
+   * The entries that are mounted, from the system's own list: a lost mount is never touched to find out. On a Mac each
+   * with where it is mounted from, which tells one mount of a name from the next one.
+   */
   async function mountPoints() {
-    const points = new Set()
+    const points = new Map()
     if (mac) {
       const { stdout } = await run(host.mount, [], { env: toolEnv(host), timeoutMs: limits.commandMs })
       for (const line of stdout.split('\n')) {
-        const point = /^.+? on (\/.*) \([^()]*\)$/.exec(line)?.[1]
-        if (point && path.dirname(point) === root) points.add(point)
+        const [, source, point] = /^(.+?) on (\/.*) \([^()]*\)$/.exec(line) ?? []
+        if (point && path.dirname(point) === root) points.set(point, source)
       }
     } else {
       for (const line of (await fs.readFile(host.mountinfo, 'utf8')).split('\n')) {
         const point = line.split(' ')[4]?.replace(/\\([0-7]{3})/g, (_, code) => String.fromCharCode(parseInt(code, 8)))
-        if (point && path.dirname(point) === root) points.add(point)
+        if (point && path.dirname(point) === root) points.set(point, null)
       }
     }
     return points
@@ -434,9 +438,19 @@ function createLocation(host, limits) {
 
   async function unmount(name) {
     if (!mac) return asRoot(['unmount', name])
-    if (!(await mounted(name))) return
-    const result = await run(host.umount, ['-f', entry(name)], { env: toolEnv(host), timeoutMs: limits.commandMs })
-    if (result.code !== 0 && await mounted(name)) throw new Error('unmounting failed')
+    const source = (await mountPoints()).get(entry(name))
+    if (source === undefined) return
+    // This mount, not any at the name: the disk service can still be at work when stop() has returned, and a new part
+    // may have mounted the name again by then.
+    const stillMountedAfter = async (command, args) => {
+      await run(command, [...args, entry(name)], { env: toolEnv(host), timeoutMs: limits.commandMs })
+      return (await mountPoints()).get(entry(name)) === source
+    }
+    // macOS can refuse AutoByteus `umount` for a folder its user chose "Don't Allow" for, without ever asking about it.
+    // Its disk service can still take such a folder away.
+    if (await stillMountedAfter(host.umount, ['-f']) && await stillMountedAfter(host.diskutil, ['unmount', 'force'])) {
+      throw new Error('unmounting failed')
+    }
   }
 
   return {
@@ -493,11 +507,16 @@ function createLocation(host, limits) {
       })
       const result = await run(host.mountNfs, ['-o', macMountOptions(port), `127.0.0.1:/${token}`, entry(name)],
         { env: toolEnv(host), timeoutMs: limits.commandMs })
-      if (result.code !== 0) throw new Error(`mounting failed (${scrub(result.stderr.split('\n').pop() || result.code)})`)
+      if (result.code !== 0) {
+        const error = new Error(`mounting failed (${scrub(result.stderr.split('\n').pop() || result.code)})`)
+        // For a while after "Don't Allow", macOS refuses AutoByteus the mount too.
+        error.notAllowed = /Operation not permitted/.test(result.stderr)
+        throw error
+      }
     },
     /** What a node that was killed left behind: its mounts go, and so do entries no record names. */
     async clear(keep, log) {
-      for (const point of await mountPoints()) await unmount(path.basename(point)).catch((error) => log(words(error)))
+      for (const point of (await mountPoints()).keys()) await unmount(path.basename(point)).catch((error) => log(words(error)))
       for (const name of await fs.readdir(root)) {
         if (NAME.test(name) && !keep.has(name)) await remove(name).catch((error) => log(words(error)))
       }
@@ -697,14 +716,21 @@ function createConnections({ records, program, location, limits, host, shareTher
     return next
   }
 
-  /** The stream ends, the folder is unmounted by force, the door stops. */
+  /**
+   * The stream ends, the folder is unmounted by force, the door stops. A folder macOS refuses is unmounted while its
+   * stream is still there: the disk service that takes it away may ask the file client something, which would else wait
+   * for the door.
+   */
   const release = (c) => exclusively(c, async () => {
-    c.stream?.end()
-    c.stream = null
-    if (c.mounted) {
+    const unmount = async () => {
+      if (!c.mounted) return
       await location.unmount(c.name)
       c.mounted = false
     }
+    if (c.denied) await unmount()
+    c.stream?.end()
+    c.stream = null
+    await unmount()
     const door = c.door
     c.door = null
     await door?.server.stop()
@@ -733,8 +759,10 @@ function createConnections({ records, program, location, limits, host, shareTher
     if (!location.mac) return
     const { allowed } = await program.answer(ctx.dir, ['look', location.entry(c.name)], { signal: c.abort.signal, timeoutMs: 0 })
       .catch(() => ({ allowed: true }))
+    // A look cut off because the connection is being given up is no answer: what was last known stays, for `release`.
+    if (c.abort.signal.aborted) return
     c.denied = allowed === false
-    if (c.denied && !c.abort.signal.aborted) {
+    if (c.denied) {
       setTimeout(() => { if (c.denied && c.stream) void look(ctx, c) }, limits.lookAgainMs).unref()
     }
   }
@@ -777,7 +805,8 @@ function createConnections({ records, program, location, limits, host, shareTher
     // Dropped meanwhile: what was opened just now is given up too.
     if (signal.aborted) {
       answer?.connection?.end()
-      await release(c)
+      // Unless it was taken up again meanwhile: what it holds now is the new loop's.
+      if (c.abort.signal === signal) await release(c)
       return true
     }
     if (!answer.ok) return refuse(c, answer)
@@ -790,11 +819,13 @@ function createConnections({ records, program, location, limits, host, shareTher
       return false
     }
     c.stream = stream
-    c.refusal = null
+    // A mount that macOS refused is said until one works.
+    if (c.refusal !== 'notAllowedHere') c.refusal = null
     await exclusively(c, async () => {
       if (signal.aborted || c.mounted || c.stream !== stream) return
       await location.mount(c.name, c.door.port, c.door.token)
       c.mounted = true
+      c.refusal = null
       c.instance = instance
     })
     if (signal.aborted) return true
@@ -818,28 +849,58 @@ function createConnections({ records, program, location, limits, host, shareTher
       try {
         done = await attempt(ctx, c)
       } catch (error) {
-        ctx.log(`A connection failed: ${words(error)}`)
+        // Taken up again meanwhile: what the connection holds now is the new loop's.
+        if (c.abort.signal !== signal) return
+        const refused = error.notAllowed === true
+        // macOS can refuse the mount for minutes: one line when that begins, not one for each try.
+        if (!(refused && c.refusal === 'notAllowedHere')) ctx.log(`A connection failed: ${words(error)}`)
         await release(c).catch((again) => ctx.log(words(again)))
-        c.refusal = 'unreachable'
+        c.refusal = refused ? 'notAllowedHere' : 'unreachable'
+        // Kept, as a mounted folder that macOS refuses is, so that its row stays. An error here must not end the loop.
+        if (refused && !signal.aborted) await remember(ctx, c).catch((again) => ctx.log(words(again)))
       }
       // The user's own Connect is tried once; then the page says that it did not work.
       if (done || c.first) break
-      await sleep(limits.reopenMs, undefined, { signal }).catch(nothing)
+      const pause = c.refusal === 'notAllowedHere' ? limits.lookAgainMs : limits.reopenMs
+      await sleep(pause, undefined, { signal }).catch(nothing)
     }
     c.first?.(false)
     c.first = null
   }
 
-  /** Disconnect and Dismiss: nothing of it stays here; the files stay on the storage computer. */
+  /** A connection whose folder could not be unmounted goes on: a new loop with a new stream, its buttons as before. */
+  function takeUp(ctx, c) {
+    c.abort.abort() // another press may have taken it up already
+    c.abort = new AbortController()
+    c.stream?.end()
+    c.stream = null
+    void keep(ctx, c)
+  }
+
+  /**
+   * Disconnect and Dismiss: a connection is over once its folder is unmounted, and then nothing of it stays here, but
+   * for the empty, locked folder where macOS refuses to remove it. The files stay on the storage computer.
+   */
   async function drop(ctx, c) {
+    const key = keyOf(c.nodeId, c.name)
     c.abort.abort()
-    await release(c)
-    if (records.stored.share?.name !== c.name && !holder(c.name, c.nodeId)) await location.remove(c.name)
-    live.delete(keyOf(c.nodeId, c.name))
-    if (!c.record) return
-    records.stored.connections = records.stored.connections.filter((record) => record !== c.record)
-    await records.saveConnections()
-    await ctx.sharesChanged()
+    try {
+      await release(c)
+    } catch (error) {
+      // Not for one that was turned off meanwhile: an unmount can take long.
+      if (c.record && !c.record.ended && live.get(key) === c) takeUp(ctx, c)
+      throw error
+    }
+    live.delete(key)
+    if (c.record) {
+      records.stored.connections = records.stored.connections.filter((record) => record !== c.record)
+      await records.saveConnections()
+    }
+    // A folder that stays is removed at the next start, or used again when the name is.
+    if (records.stored.share?.name !== c.name && !holder(c.name, c.nodeId)) {
+      await location.remove(c.name).catch((error) => ctx.log(`The empty folder stays: ${words(error)}`))
+    }
+    if (c.record) await ctx.sharesChanged()
   }
 
   function stateOf(c) {
