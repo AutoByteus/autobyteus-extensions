@@ -23,6 +23,7 @@ future design of the same shape needs.
     own interfaces, from contract version 7) may put more program files under `server/`, which `index.mjs` starts as
     processes. It stays one module: the node reloads only `index.mjs` after an Update, so a second module would stay
     as the old version had it;
+  - `skills/<name>/` (from contract version 8): the skills it gives agents;
   - `ui/`: its page, shown in a sandboxed frame that reaches only its own actions through the page bridge (contract §5).
 - **Programs an extension downloads** live in their own repositories and releases (the voice runtime, the AutoByteus
   Tailscale program, Lima and Docker). The extension pins what it downloads: a release version, and a SHA-256 checked
@@ -41,9 +42,13 @@ future design of the same shape needs.
   which is readable on every computer that installs it.
 - **One server file, organized by owner.** Because a package has one server module, an extension's owners are sections
   of `server/index.mjs`, each headed by a comment naming what it owns, in the order of the flow: its stored data, the
-  program it downloads, the process it runs, the calls it makes, and last the contract object (`install`, `start`,
-  `status`, `stop`, `actions`), which only calls the sections. Historical-data knowledge (carrying an older version's
+  program it downloads, the process it runs, the calls it makes, its tools, and last the contract object (`install`,
+  `start`, `status`, `stop`, `actions`, `agentTools`), which only calls the sections. Historical-data knowledge (carrying an older version's
   data over) is its own section, called only from `install`.
+- **An extension's tools and their skill live with the extension.** It declares the tools in `extension.json` and
+  handles them in its server part, and a skill in `skills/` says how to use them: AutoByteus holds no tool,
+  instruction or text of a particular extension (contract version 8). A handler checks what the declaration cannot say
+  (unknown arguments, lengths), and answers a refusal as a tool result with `isError`, its message and its reason.
 - **`ctx.dir` belongs to the extension.** It is kept on Update and deleted on Remove. Files an extension writes there
   are written whole: a new file renamed over the old one, so a write cut short leaves the earlier file. Files holding
   a secret are mode 0600. A file goes outside `ctx.dir` only where the system itself has to find it (Desktop Control's

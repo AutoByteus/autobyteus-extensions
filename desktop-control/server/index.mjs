@@ -1,13 +1,15 @@
-// Desktop Control's server part (id `desktop-control`, contract version 7, role `desktop-control`; autobyteus-60).
+// Desktop Control's server part (id `desktop-control`, contract version 8; autobyteus-60).
 // It lets an agent see and operate the user's own GNOME desktop on Wayland, after the user has allowed it in GNOME's
-// own window. Everything that touches the desktop is done by the session program beside this file (desktop_session.py,
-// run with /usr/bin/python3; its header holds the messages). This file decides, in sections:
+// own window: AutoByteus gives the agents that have the extension ticked the tools of extension.json, and the skill in
+// skills/ says how to use them. Everything that touches the desktop is done by the session program beside this file
+// (desktop_session.py, run with /usr/bin/python3; its header holds the messages). This file decides, in sections:
 //
 //   Permission      ctx.dir/permission.json: the remembered permission, and whether the user stopped control
 //   App identity    the app id the desktop keeps the permission under, and its app file in the user's applications
 //   Pictures        ctx.dir/pictures/: what each look showed; deleted after 24 hours, at start and at stop
 //   DesktopProgram  runs the session program and holds every time limit
 //   Control         the state, who holds the desktop, when a session starts and ends, every refusal and its text
+//   Tools           the handlers of the tools: what each asks of Control, and what the agent is answered
 //
 // No typed text, token or picture content is ever logged or thrown: the node logs every thrown message.
 import { spawn } from 'node:child_process'
@@ -31,6 +33,9 @@ export const LIMITS = Object.freeze({
   sweepMs: 60 * 60_000,
 })
 
+const MAX_TEXT_LENGTH = 10_000
+const DEFAULT_SCROLL_STEPS = 3
+
 /** What an agent is told. */
 export const TEXT = Object.freeze({
   needs: 'Desktop Control is missing a system package. Ask the user to open Settings → Extensions → Desktop Control and follow what it says there.',
@@ -40,6 +45,9 @@ export const TEXT = Object.freeze({
   stopped: 'The user stopped Desktop Control. Ask them to press Resume in Settings → Extensions → Desktop Control. Do not try again before that.',
   locked: 'The screen is locked. Ask the user to unlock it, then try again.',
   inUse: (name) => `${name ?? 'Another agent'} is using the desktop now. Try again when it has finished.`,
+  unknownArgument: (name) => `Unsupported argument '${name}'.`,
+  textLength: `text must be 1 to ${MAX_TEXT_LENGTH} characters.`,
+  noKeys: 'keys must be key names joined by "+", for example ctrl+l.',
   unknownKey: (name) => `"${name}" is not a key name. Use ctrl, alt, shift, super, enter, tab, escape, backspace, delete, insert, space, up, down, left, right, home, end, pageup, pagedown, f1 to f12, or a single character on the user's keyboard. type_on_desktop types any text.`,
   off: 'Desktop Control was turned off, updated or removed.',
 })
@@ -57,7 +65,7 @@ const STATUS = Object.freeze({
   stopped: line('Stopped by you.', '已被你停止。'),
 })
 
-const refused = (reason, message) => ({ outcome: 'refused', reason, message })
+const refused = (reason, message) => ({ reason, message })
 const STATE_REFUSALS = Object.freeze({
   needs: refused('not_ready', TEXT.needs),
   notSupported: refused('not_ready', TEXT.notSupported),
@@ -443,22 +451,25 @@ class Control {
     return this.pageStatus()
   }
 
-  // The role
+  // Looking and acting
 
+  /** `{ picture }`, or `{ refused }`. */
   async view(ctx, run) {
     const done = await this.#perform(ctx, run, () => ({ do: 'view', path: newPicturePath(ctx) }))
-    if (done.refused) return done.refused
+    if (done.refused) return done
     const { command: { path: file }, answer: { width, height } } = done
-    return { outcome: 'done', picture: { path: file, width, height } }
+    return { picture: { path: file, width, height } }
   }
 
+  /** `{}`, or `{ refused }`. */
   async act(ctx, run, action) {
     const done = await this.#perform(ctx, run, () => {
       if (action.type !== 'keys') return { do: 'act', action }
       const { keysyms, unknown } = keysymsOf(action.keys)
-      return keysyms ? { do: 'act', action: { type: 'keys', keysyms } } : refused('unknown_key', TEXT.unknownKey(unknown))
+      return keysyms
+        ? { do: 'act', action: { type: 'keys', keysyms } } : { refused: refused('unknown_key', TEXT.unknownKey(unknown)) }
     })
-    return done.refused ?? { outcome: 'done' }
+    return done.refused ? done : {}
   }
 
   /**
@@ -472,7 +483,7 @@ class Control {
       if (state !== 'allowed') return { refused: STATE_REFUSALS[state] }
       if (this.#use && this.#use.run.id !== run.id) return { refused: refused('in_use', TEXT.inUse(this.#use.run.agentName)) }
       const command = commandFor()
-      if (command.outcome === 'refused') return { refused: command }
+      if (command.refused) return command
       clearTimeout(this.#idle)
       const use = (this.#use ??= { run, program: null, started: false, cause: null, outcome: null })
       try {
@@ -644,6 +655,46 @@ class Control {
   }
 }
 
+// ── Tools ────────────────────────────────────────────────────────────────────────────────────────────────────────
+
+// AutoByteus has checked a call's arguments against the tool's declaration in extension.json: the types, the required
+// fields, the choices and the ranges. What the declaration cannot say is checked here.
+
+const answered = (value) => ({ content: [{ type: 'text', text: JSON.stringify(value) }], structuredContent: value })
+
+const refusedAnswer = ({ reason, message }) => ({ isError: true, content: [{ type: 'text', text: message }], structuredContent: { reason } })
+
+const invalid = (message) => refusedAnswer(refused('invalid_arguments', message))
+
+/** One tool: the argument names it takes, what is wrong with their values, and what it does with them. */
+const tool = (takes, handle, problem = () => null) => async (ctx, { run, arguments: input }) => {
+  const unknown = Object.keys(input).find((name) => !takes.includes(name))
+  const wrong = unknown === undefined ? problem(input) : TEXT.unknownArgument(unknown)
+  return wrong ? invalid(wrong) : handle(ctx, run, input)
+}
+
+const desktopTools = (control) => {
+  const action = (takes, actionOf, problem) => tool(takes, async (ctx, run, input) => {
+    const done = await control.act(ctx, run, actionOf(input))
+    return done.refused ? refusedAnswer(done.refused) : answered({ done: true })
+  }, problem)
+  return Object.freeze({
+    view_desktop: tool([], async (ctx, run) => {
+      const done = await control.view(ctx, run)
+      return done.refused ? refusedAnswer(done.refused) : answered(done.picture)
+    }),
+    click_on_desktop: action(['x', 'y', 'button', 'count'],
+      ({ x, y, button = 'left', count = 1 }) => ({ type: 'click', x, y, button, count })),
+    drag_on_desktop: action(['x', 'y', 'toX', 'toY'], ({ x, y, toX, toY }) => ({ type: 'drag', x, y, toX, toY })),
+    scroll_on_desktop: action(['x', 'y', 'direction', 'steps'],
+      ({ x, y, direction, steps = DEFAULT_SCROLL_STEPS }) => ({ type: 'scroll', x, y, direction, steps })),
+    type_on_desktop: action(['text', 'terminal'], ({ text, terminal = false }) => ({ type: 'type', text, terminal }),
+      ({ text }) => (text && text.length <= MAX_TEXT_LENGTH ? null : TEXT.textLength)),
+    press_keys_on_desktop: action(['keys'], ({ keys }) => ({ type: 'keys', keys: keys.trim() }),
+      ({ keys }) => (keys.trim() ? null : TEXT.noKeys)),
+  })
+}
+
 // ── The contract object ──────────────────────────────────────────────────────────────────────────────────────────
 
 const readOsRelease = () => {
@@ -664,9 +715,8 @@ export const createPart = ({
     start: (ctx) => control.start(ctx),
     status: async () => control.partStatus(),
     stop: (ctx, options) => control.stop(ctx, options),
+    agentTools: desktopTools(control),
     actions: {
-      view: (ctx, { json }) => control.view(ctx, json.run),
-      act: (ctx, { json }) => control.act(ctx, json.run, json.action),
       status: async () => control.pageStatus(),
       allow: async (ctx) => control.allow(ctx),
       stop: async (ctx) => control.stopControl(ctx),

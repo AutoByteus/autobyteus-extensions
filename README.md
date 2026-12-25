@@ -2,7 +2,7 @@
 
 AutoByteus's extensions: optional capabilities a node installs from Settings → Extensions. This repository holds every
 extension's package (one folder per extension) and the catalog AutoByteus trusts. AutoByteus installs only the
-extensions this catalog lists, signed with AutoByteus's catalog key (the extension contract, versions 1 to 7:
+extensions this catalog lists, signed with AutoByteus's catalog key (the extension contract, versions 1 to 8:
 AutoByteus's `autobyteus-server-ts/docs/modules/extensions.md`).
 
 Rule for every extension: anything valuable lives in the program it downloads or a service AutoByteus runs, never in
@@ -11,9 +11,10 @@ the package here, which is readable on every computer that installs it.
 ## Layout
 
 ```
-<id>/extension.json     its description (contract §1)
+<id>/extension.json     its description (contract §1); from contract version 8 also the tools it gives agents
 <id>/server/index.mjs   its server part, one self-contained ES module, Node built-ins only (§4)
 <id>/server/*           from contract version 7, more program files that index.mjs starts
+<id>/skills/<name>/     from contract version 8, a skill it gives agents: SKILL.md, named as its folder, and its files
 <id>/ui/index.html      its page; may load classic scripts, stylesheets and images next to it in ui/ (§2, §5)
 catalog.json            the catalog: each entry is an extension.json plus packageUrl and sha256 (§3)
 catalog-public-key.pem  the public half of the catalog signing key (the one AutoByteus builds in)
@@ -28,7 +29,7 @@ scripts/                pack, check-catalog, sign-catalog
 | AutoByteus VPN (`private-network-autobyteus`) | every node | the AutoByteus VPN program (pinned 0.1.0, `AutoByteus/autobyteus-tailscale`, tag `vpn-v0.1.0`): the owner's own VPN, its server or a computer that joined it; `provides: "private-network"`, `ownerRun`, contract version 6 |
 | Computer Engine (`computer-engine`) | nodes outside containers on Apple silicon Macs or Linux x86_64 | about 1 GB on Mac or 0.90 GiB on Linux, each file pinned by SHA-256: Lima 2.3.1, the Ubuntu 26.04 cloud image, Docker Engine and CLI 29.10.2; about 4 GB of disk after Install, growing with computers' images to 100 GB at most, freed by Remove; `provides: "computer-engine"`, contract version 4 |
 | Shared File System (`shared-file-system`) | Macs and Linux computers not in a container | the AutoByteus file server (pinned 0.3.0, `AutoByteus/autobyteus-file-server`); `provides: "shared-file-system"`, contract version 5 |
-| Desktop Control (`desktop-control`) | nodes outside containers on Linux x64, for GNOME on Wayland | nothing: it uses what a standard Ubuntu desktop has and names a missing package; `provides: "desktop-control"`, contract version 7 |
+| Desktop Control (`desktop-control`) | nodes outside containers on Linux x64, for GNOME on Wayland | nothing: it uses what a standard Ubuntu desktop has and names a missing package; six agent tools and a skill, contract version 8 |
 
 ### Voice Input
 
@@ -231,11 +232,16 @@ own build: set `AUTOBYTEUS_FILE_SERVER_PROGRAM_URL` in the node's environment, r
 
 ### Desktop Control (`desktop-control`): an agent sees and operates the user's desktop
 
-Contract version 7 (autobyteus-60): the role `desktop-control`, and program files under `server/` besides `index.mjs`.
-AutoByteus core gives the agents that have them six desktop tools and calls the part's `view` and `act`; an older
-AutoByteus shows "Needs a newer AutoByteus". The part never downloads or installs anything.
+Contract version 8: an agent that has Desktop Control ticked under Extensions gets its six tools (`view_desktop`,
+`click_on_desktop`, `drag_on_desktop`, `scroll_on_desktop`, `type_on_desktop`, `press_keys_on_desktop`, declared in
+`extension.json`, handled by the server part) and its skill, `skills/desktop-control/`. `needsThisComputer` keeps it
+off nodes in containers. An older AutoByteus shows "Needs a newer AutoByteus". The part never downloads or installs
+anything. Version 1.0.0 (contract version 7, autobyteus-60) filled the role `desktop-control`, for which AutoByteus
+itself held the tools; an AutoByteus with contract version 8 has no such role, so 1.0.0 gives agents nothing there
+until it is updated.
 
-`server/index.mjs` owns the permission, the one run that uses the desktop, the pictures and the page's actions.
+`server/index.mjs` owns the permission, the one run that uses the desktop, the pictures, the tools and the page's
+actions.
 `server/desktop_session.py` (with `desktop_bus.py` and `desktop_clipboard.py`) is started with the system's
 `/usr/bin/python3 -I -B` and speaks only the desktop's portals (RemoteDesktop, ScreenCast, Clipboard) and its
 permission store; its header lists the messages between the two. It needs `python3-gi`, `gir1.2-gstreamer-1.0`,
@@ -281,6 +287,10 @@ a real GNOME in a container, on request: see `TESTING.md`.
 ## Releasing
 
 Nothing is released without the founder's word.
+
+**Desktop Control 2.0.0**: release the AutoByteus beta with extension contract version 8, then the package
+(`desktop-control-v2.0.0`), then its catalog entry and the catalog, then the Computer Use Operator that ticks it
+(`AutoByteus/autobyteus-agents`).
 
 **Voice Input**: for 2.0.2, publish and verify runtime v0.4.1, then the pinned package, then
 the AutoByteus beta with the Android recorder change, then the signed catalog. Verify Update from an

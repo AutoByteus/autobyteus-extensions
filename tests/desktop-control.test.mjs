@@ -1,5 +1,6 @@
-// The Desktop Control extension's server part (id `desktop-control`, contract version 7, autobyteus-60) against a
-// scripted session program: every end of a session, what is stored, what the card shows and what an agent is told.
+// The Desktop Control extension's server part (id `desktop-control`, contract version 8, autobyteus-60) against a
+// scripted session program: the tools, every end of a session, what is stored, what the card shows and what an agent is
+// told.
 // Nothing here touches a desktop; the real program is run by tests/desktop-control-live/, on request.
 import assert from 'node:assert/strict'
 import fsSync from 'node:fs'
@@ -10,6 +11,7 @@ import { after, afterEach, beforeEach, test } from 'node:test'
 import { setTimeout as sleep } from 'node:timers/promises'
 import { checkDescription } from '../scripts/lib/extension-package.mjs'
 import { createPart, keysymsOf, TEXT } from '../desktop-control/server/index.mjs'
+import { actAs, lookAs } from './desktop-tool-calls.mjs'
 
 // The stand-in: one process per job, as the real program. It answers from the scenario file and records what it got.
 const SCRIPTED_PROGRAM = `
@@ -154,8 +156,8 @@ const make = (over = {}) => {
 const page = () => part.actions.status(ctx)
 // The generic card's answer: its line in English and in Chinese.
 const card = (ready, message, chinese) => ({ ready, message, messageTranslations: { 'zh-CN': chinese } })
-const view = (run = A) => part.actions.view(ctx, { json: { run } })
-const act = (action = CLICK, run = A) => part.actions.act(ctx, { json: { run, action } })
+const view = (run = A) => lookAs(part, ctx, run)
+const act = (action = CLICK, run = A) => actAs(part, ctx, run, action)
 const until = async (condition, ms = 4_000) => {
   const end = Date.now() + ms
   while (!(await condition())) {
@@ -192,15 +194,75 @@ afterEach(async () => {
 })
 after(async () => { if (root) await fs.rm(root, { recursive: true, force: true }) })
 
-test('the description: contract version 7, the desktop-control role, Linux only, on every node, two languages', async () => {
-  const description = checkDescription(JSON.parse(await fs.readFile('desktop-control/extension.json', 'utf8')), 'desktop-control')
+const described = async () => checkDescription(JSON.parse(await fs.readFile('desktop-control/extension.json', 'utf8')), 'desktop-control')
+
+test('the description: contract version 8, the six tools, this computer, Linux only, on every node, two languages', async () => {
+  const description = await described()
   assert.equal(description.id, 'desktop-control')
-  assert.equal(description.contractVersion, 7)
-  assert.equal(description.provides, 'desktop-control')
+  assert.equal(description.contractVersion, 8)
+  assert.equal(description.provides, undefined)
+  assert.equal(description.needsThisComputer, true)
   assert.equal(description.offeredOn, 'every-node')
   assert.deepEqual(description.platforms, ['linux-x64'])
   assert.equal(description.translations['zh-CN'].name, '桌面控制')
-  assert.throws(() => checkDescription({ ...description, contractVersion: 6 }, 'v6'), /provides/) // 6 was released without the role
+  assert.deepEqual(description.agentTools.map((tool) => tool.name), ['view_desktop', 'click_on_desktop', 'drag_on_desktop',
+    'scroll_on_desktop', 'type_on_desktop', 'press_keys_on_desktop'])
+  // 1.0.0, which the catalog lists until this version is released, filled the role that only contract 7 has.
+  const released = { ...description, contractVersion: 7, provides: 'desktop-control', needsThisComputer: undefined, agentTools: undefined }
+  checkDescription(released, 'v1.0.0')
+  assert.throws(() => checkDescription({ ...description, provides: 'desktop-control' }, 'v8'), /provides/)
+})
+
+test('the part has one handler for each declared tool, and no action that looks or acts', async () => {
+  part = make()
+  assert.deepEqual(Object.keys(part.agentTools), (await described()).agentTools.map((tool) => tool.name))
+  assert.deepEqual(Object.keys(part.actions), ['status', 'allow', 'stop', 'resume', 'forget', 'check'])
+})
+
+test('what a tool answers: a text for the agent and the same as data; a refusal is an error with its reason', async () => {
+  await allowed()
+  const looked = await part.agentTools.view_desktop(ctx, { run: A, arguments: {} })
+  assert.deepEqual(Object.keys(looked), ['content', 'structuredContent'])
+  assert.deepEqual(looked.content, [{ type: 'text', text: JSON.stringify(looked.structuredContent) }])
+  assert.deepEqual(Object.keys(looked.structuredContent), ['path', 'width', 'height'])
+  assert.deepEqual(await part.agentTools.click_on_desktop(ctx, { run: A, arguments: { x: 1, y: 2 } }),
+    { content: [{ type: 'text', text: '{"done":true}' }], structuredContent: { done: true } })
+  await part.actions.stop(ctx)
+  assert.deepEqual(await part.agentTools.view_desktop(ctx, { run: A, arguments: {} }),
+    { isError: true, content: [{ type: 'text', text: TEXT.stopped }], structuredContent: { reason: 'stopped' } })
+})
+
+test('what a call leaves out is filled in, and key names are trimmed', async () => {
+  await allowed()
+  const given = [
+    ['click_on_desktop', { x: 1, y: 2 }, { type: 'click', x: 1, y: 2, button: 'left', count: 1 }],
+    ['drag_on_desktop', { x: 1, y: 2, toX: 3, toY: 4 }, { type: 'drag', x: 1, y: 2, toX: 3, toY: 4 }],
+    ['scroll_on_desktop', { x: 1, y: 2, direction: 'down' }, { type: 'scroll', x: 1, y: 2, direction: 'down', steps: 3 }],
+    ['type_on_desktop', { text: 'secret words' }, { type: 'type', text: 'secret words', terminal: false }],
+    ['press_keys_on_desktop', { keys: ' ctrl+l ' }, { type: 'keys', keysyms: keysymsOf('ctrl+l').keysyms }],
+  ]
+  for (const [name, input] of given) {
+    assert.deepEqual((await part.agentTools[name](ctx, { run: A, arguments: input })).structuredContent, { done: true })
+  }
+  assert.deepEqual(jobs('act').map((job) => job.action), given.map(([, , action]) => action))
+})
+
+test('arguments a declaration cannot refuse: named to the agent, and nothing reaches the desktop', async () => {
+  await allowed()
+  const refusals = [
+    ['view_desktop', { window: 'all' }, TEXT.unknownArgument('window')],
+    ['click_on_desktop', { x: 1, y: 2, modifier: 'ctrl' }, TEXT.unknownArgument('modifier')],
+    ['type_on_desktop', { text: '' }, TEXT.textLength],
+    ['type_on_desktop', { text: 'a'.repeat(10_001) }, TEXT.textLength],
+    ['press_keys_on_desktop', { keys: '  ' }, TEXT.noKeys],
+  ]
+  for (const [name, input, message] of refusals) {
+    assert.deepEqual(await part.agentTools[name](ctx, { run: A, arguments: input }),
+      { isError: true, content: [{ type: 'text', text: message }], structuredContent: { reason: 'invalid_arguments' } })
+  }
+  assert.deepEqual(jobs('session'), [])
+  assert.equal((await page()).inUse, false)
+  assert.equal((await part.agentTools.type_on_desktop(ctx, { run: A, arguments: { text: 'a'.repeat(10_000) } })).isError, undefined)
 })
 
 test('loaded and not started (Off): not ready, no message', async () => {
@@ -591,12 +653,13 @@ test('a permission file that cannot be read is no permission', async () => {
   assert.equal((await page()).state, 'notAllowed')
 })
 
-test('the package: all of server/, the page and nothing else; it downloads nothing', async () => {
+test('the package: all of server/, its skill, the page and nothing else; it downloads nothing', async () => {
   const { packExtension } = await import('../scripts/pack.mjs')
   const { readTarGz } = await import('../scripts/lib/tar-gz.mjs')
   const packed = await packExtension('desktop-control', { outDir: path.join(root, 'pack') })
   assert.deepEqual([...readTarGz(await fs.readFile(packed.file)).keys()].sort(), [
-    'extension.json', 'server/desktop_bus.py', 'server/desktop_clipboard.py', 'server/desktop_session.py', 'server/index.mjs', 'ui/index.html',
+    'extension.json', 'server/desktop_bus.py', 'server/desktop_clipboard.py', 'server/desktop_session.py', 'server/index.mjs',
+    'skills/desktop-control/SKILL.md', 'ui/index.html',
   ])
   const server = await fs.readFile('desktop-control/server/index.mjs', 'utf8')
   assert.ok(!/fetch\(|node:https?['"]|node:net['"]|from ['"]\./.test(server), 'one self-contained module that downloads nothing')
