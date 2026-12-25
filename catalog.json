@@ -93,6 +93,29 @@
       },
       "packageUrl": "https://github.com/AutoByteus/autobyteus-extensions/releases/download/computer-engine-v1.0.0/computer-engine-1.0.0.tar.gz",
       "sha256": "8e2708aa27016ce9d91f8ebd70d36b21330729352049d1c591c4828b249800d9"
+    },
+    {
+      "id": "shared-file-system",
+      "name": "Shared File System",
+      "description": "Use one folder on all your computers, at the same path on each, so agents can work in it. Only your own computers can use it; it is never opened to the internet. Asks for the administrator password once on each computer.",
+      "version": "1.0.0",
+      "contractVersion": 5,
+      "offeredOn": "every-node",
+      "provides": "shared-file-system",
+      "platforms": [
+        "darwin-arm64",
+        "darwin-x64",
+        "linux-x64",
+        "linux-arm64"
+      ],
+      "translations": {
+        "zh-CN": {
+          "name": "共享文件系统",
+          "description": "在你所有的电脑上使用同一个文件夹，每台电脑上的路径都相同，智能体可以在其中工作。只有你自己的电脑可以使用它；它永远不会暴露到互联网。每台电脑需要输入一次管理员密码。"
+        }
+      },
+      "packageUrl": "https://github.com/AutoByteus/autobyteus-extensions/releases/download/shared-file-system-v1.0.0/shared-file-system-1.0.0.tar.gz",
+      "sha256": "4a7cd05c0006115fadf8db1061205e9c8a1fa3b7b5f518456fa3a37496f8d79d"
     }
   ]
 }
