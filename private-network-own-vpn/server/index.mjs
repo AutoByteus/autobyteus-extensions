@@ -102,14 +102,15 @@ export default {
     wanted = true
   },
 
-  /** The card's status line: ready while the chosen VPN is connected. */
+  /** The card's status line: ready while the chosen VPN is connected. Not set up (contract 6) until one is chosen. */
   async status(ctx) {
-    if (!wanted) return { ready: false, message: TEXT.off }
+    const needsSetup = (await readChoice(ctx)).chosen === null
+    if (!wanted) return { ready: false, message: TEXT.off, needsSetup }
     try {
       const status = await statusOf(ctx)
-      return { ready: status.state === 'joined', message: status.message }
+      return { ready: status.state === 'joined', message: status.message, needsSetup }
     } catch (error) {
-      return { ready: false, message: error.message }
+      return { ready: false, message: error.message, needsSetup }
     }
   },
 

@@ -20,7 +20,7 @@ future design of the same shape needs.
   - `server/index.mjs`: its server part, **one self-contained ES module using Node built-ins only** (contract §2, §4).
     It runs inside the node's process: long work goes to the programs it downloads and starts, never onto the node's
     event loop, and it registers no routes and opens no ports itself. A role that needs another language (the desktop's
-    own interfaces, from contract version 6) may put more program files under `server/`, which `index.mjs` starts as
+    own interfaces, from contract version 7) may put more program files under `server/`, which `index.mjs` starts as
     processes. It stays one module: the node reloads only `index.mjs` after an Update, so a second module would stay
     as the old version had it;
   - `ui/`: its page, shown in a sandboxed frame that reaches only its own actions through the page bridge (contract §5).

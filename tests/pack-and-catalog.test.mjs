@@ -64,7 +64,7 @@ test('signs the exact catalog bytes with the key from the environment, checked a
   }), /does not match the public key/)
 })
 
-test('the package holds server/index.mjs alone before contract version 6, and all of server/ from it', async () => {
+test('the package holds server/index.mjs alone before contract version 7, and all of server/ from it', async () => {
   const folder = await tmp()
   const write = async (name, text) => {
     await fs.mkdir(path.dirname(path.join(folder, name)), { recursive: true })
@@ -75,9 +75,9 @@ test('the package holds server/index.mjs alone before contract version 6, and al
     await write('extension.json', JSON.stringify({ contractVersion }))
     return (await packageFiles(folder)).map((file) => file.name).sort()
   }
-  // Version 5 is released (the Shared File System): its packages hold what they held.
-  for (const before of [4, 5]) assert.deepEqual(await names(before), ['extension.json', 'server/index.mjs', 'ui/index.html'])
-  assert.deepEqual(await names(6), ['extension.json', 'server/index.mjs', 'server/program.py', 'ui/index.html'])
+  // 5 (the Shared File System) and 6 (AutoByteus VPN) are released: their packages hold what they held.
+  for (const before of [4, 5, 6]) assert.deepEqual(await names(before), ['extension.json', 'server/index.mjs', 'ui/index.html'])
+  assert.deepEqual(await names(7), ['extension.json', 'server/index.mjs', 'server/program.py', 'ui/index.html'])
   await fs.rm(path.join(folder, 'server', 'index.mjs'))
-  await assert.rejects(names(6), /server\/index\.mjs is missing/)
+  await assert.rejects(names(7), /server\/index\.mjs is missing/)
 })

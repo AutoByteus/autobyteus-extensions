@@ -2,7 +2,7 @@
 
 AutoByteus's extensions: optional capabilities a node installs from Settings → Extensions. This repository holds every
 extension's package (one folder per extension) and the catalog AutoByteus trusts. AutoByteus installs only the
-extensions this catalog lists, signed with AutoByteus's catalog key (the extension contract, versions 1 to 6:
+extensions this catalog lists, signed with AutoByteus's catalog key (the extension contract, versions 1 to 7:
 AutoByteus's `autobyteus-server-ts/docs/modules/extensions.md`).
 
 Rule for every extension: anything valuable lives in the program it downloads or a service AutoByteus runs, never in
@@ -13,7 +13,7 @@ the package here, which is readable on every computer that installs it.
 ```
 <id>/extension.json     its description (contract §1)
 <id>/server/index.mjs   its server part, one self-contained ES module, Node built-ins only (§4)
-<id>/server/*           from contract version 6, more program files that index.mjs starts
+<id>/server/*           from contract version 7, more program files that index.mjs starts
 <id>/ui/index.html      its page; may load classic scripts, stylesheets and images next to it in ui/ (§2, §5)
 catalog.json            the catalog: each entry is an extension.json plus packageUrl and sha256 (§3)
 catalog-public-key.pem  the public half of the catalog signing key (the one AutoByteus builds in)
@@ -25,6 +25,7 @@ scripts/                pack, check-catalog, sign-catalog
 | `voice-input` | every node | nothing on install; Built-in prepares the transcription server (runtime 0.4.1 in Voice Input 2.0.2) and speech model once |
 | Tailscale (`private-network-tailscale`) | every node | the AutoByteus Tailscale program (pinned 0.2.0, `AutoByteus/autobyteus-tailscale`): this node joins the owner's tailnet as a machine of its own; `provides: "private-network"` |
 | Your VPN (`private-network-own-vpn`) | every node not in a container | nothing: it uses the VPN this computer is already on (WireGuard, OpenVPN, …); `provides: "private-network"`, `networkKind: "routed"`, contract version 2 |
+| AutoByteus VPN (`private-network-autobyteus`) | every node | the AutoByteus VPN program (pinned 0.1.0, `AutoByteus/autobyteus-tailscale`, tag `vpn-v0.1.0`): the owner's own VPN, its server or a computer that joined it; `provides: "private-network"`, `ownerRun`, contract version 6 |
 | Computer Engine (`computer-engine`) | nodes outside containers on Apple silicon Macs or Linux x86_64 | about 1 GB on Mac or 0.90 GiB on Linux, each file pinned by SHA-256: Lima 2.3.1, the Ubuntu 26.04 cloud image, Docker Engine and CLI 29.10.2; about 4 GB of disk after Install, growing with computers' images to 100 GB at most, freed by Remove; `provides: "computer-engine"`, contract version 4 |
 | Shared File System (`shared-file-system`) | Macs and Linux computers not in a container | the AutoByteus file server (pinned 0.3.0, `AutoByteus/autobyteus-file-server`); `provides: "shared-file-system"`, contract version 5 |
 | Desktop Control (`desktop-control`) | nodes outside containers on Linux x64, for GNOME on Wayland | nothing: it uses what a standard Ubuntu desktop has and names a missing package; `provides: "desktop-control"`, contract version 6 |
@@ -84,6 +85,28 @@ environment, read at each install: a folder (an `http(s)` URL or a local path) h
 `SHA256SUMS`, the release's own layout. The archive for the node's platform is taken from `SHA256SUMS` and checked
 against it. Like the catalog overrides, this is no way around AutoByteus's signing: whoever sets the node's environment
 already controls that computer.
+
+### AutoByteus VPN (`private-network-autobyteus`): the owner's own network
+
+Contract version 6 (autobyteus-945): `ownerRun: true` says the owner makes this network himself, on the extension's
+page: one computer is its server, the others join it with a code, and phones connect with the WireGuard app. The part
+runs `autobyteus-vpn` (WireGuard in userspace, no administrator password) with its state in `ctx.dir/state`, tells it
+what the node knows about the computer (at its start, every minute, and before a code or an address is saved), writes
+the card's lines and dialog texts, and passes the page's and the node's actions to the program. It keeps only
+`last-known.json` (role, server name, device names) for the card while off; it never reads the program's state and
+never logs a code, key, file or password. `scripts/lib/extension-package.mjs` checks that `ownerRun` comes only with
+contract version 6 and the private-network role.
+In the Windows app, whose node runs in WSL where other devices usually cannot reach it (`host().inWindowsApp`), the
+program answers `canStart: false`: the page offers Join only and says where to start the VPN instead.
+
+`PROGRAM_SHA256` in `private-network-autobyteus/server/index.mjs` holds placeholders until the program is released, so
+every install refuses with "The network program 0.1.0 is not released yet…" before downloading anything. An extension
+developer running their own program build sets `AUTOBYTEUS_VPN_PROGRAM_URL` in the node's environment, read at each
+install: a folder (an `http(s)` URL or a local path) holding the program's archives and their `SHA256SUMS`, the
+release's own layout. The archive is checked against `SHA256SUMS`.
+
+Tailscale and Your VPN say `needsSetup` in `status` since 1.2.0 and 1.1.0 (contract 6): the card
+then reads "Not set up". An older AutoByteus ignores it.
 
 ### Computer Engine (`computer-engine`): the virtual machine for your computers and your agents' computers
 
@@ -208,7 +231,7 @@ own build: set `AUTOBYTEUS_FILE_SERVER_PROGRAM_URL` in the node's environment, r
 
 ### Desktop Control (`desktop-control`): an agent sees and operates the user's desktop
 
-Contract version 6 (autobyteus-60): the role `desktop-control`, and program files under `server/` besides `index.mjs`.
+Contract version 7 (autobyteus-60): the role `desktop-control`, and program files under `server/` besides `index.mjs`.
 AutoByteus core gives the agents that have them six desktop tools and calls the part's `view` and `act`; an older
 AutoByteus shows "Needs a newer AutoByteus". The part never downloads or installs anything.
 
@@ -280,6 +303,13 @@ right after it (autobyteus-737, DEC-737-13). A package whose `PROGRAM_SHA256` st
 is released first; then the package (`private-network-own-vpn-v1.0.0`), then its catalog entry: its `extension.json`
 fields (`provides`, `networkKind` and `needsHostNetwork` included) plus `packageUrl` and `sha256` from that release.
 
+**AutoByteus VPN's order** (each step on the founder's word): release the program
+(`AutoByteus/autobyteus-tailscale`, tag `vpn-v0.1.0`; it does not touch that repository's `v…` releases) → fill
+`PROGRAM_SHA256` in `private-network-autobyteus/server/index.mjs` from that release's `SHA256SUMS` → release the
+AutoByteus beta that reads contract version 6 → release the package (`private-network-autobyteus-v<version>`) → its
+catalog entry (`ownerRun` included) and the catalog. A package whose `PROGRAM_SHA256` still holds placeholders is never
+released.
+
 **The Computer Engine's order** (each step on the founder's word): the AutoByteus app that reads contract version 4 and
 gives each shared folder its mount point (autobyteus-808) is released first; then the package (`computer-engine-v1.0.0`), then its catalog
 entry: its `extension.json` fields (`provides` included) plus `packageUrl` and `sha256` from that release.
@@ -290,7 +320,7 @@ entry: its `extension.json` fields (`provides` included) plus `packageUrl` and `
 (`shared-file-system-v1.0.0`) → its catalog entry and the catalog. A package whose `PROGRAM_SHA256` still holds
 placeholders is never released.
 
-**Desktop Control's order** (each step on the founder's word): the AutoByteus app that reads contract version 6
+**Desktop Control's order** (each step on the founder's word): the AutoByteus app that reads contract version 7
 (autobyteus-60) is released first; then the package (`desktop-control-v1.0.0`), then its catalog entry: its
 `extension.json` fields (`provides` included) plus `packageUrl` and `sha256` from that release.
 

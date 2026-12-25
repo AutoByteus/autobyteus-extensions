@@ -1,4 +1,4 @@
-// Desktop Control's server part (id `desktop-control`, contract version 6, role `desktop-control`; autobyteus-60).
+// Desktop Control's server part (id `desktop-control`, contract version 7, role `desktop-control`; autobyteus-60).
 // It lets an agent see and operate the user's own GNOME desktop on Wayland, after the user has allowed it in GNOME's
 // own window. Everything that touches the desktop is done by the session program beside this file (desktop_session.py,
 // run with /usr/bin/python3; its header holds the messages). This file decides, in sections:

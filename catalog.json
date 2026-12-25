@@ -116,6 +116,31 @@
       },
       "packageUrl": "https://github.com/AutoByteus/autobyteus-extensions/releases/download/shared-file-system-v1.0.0/shared-file-system-1.0.0.tar.gz",
       "sha256": "4a7cd05c0006115fadf8db1061205e9c8a1fa3b7b5f518456fa3a37496f8d79d"
+    },
+    {
+      "id": "private-network-autobyteus",
+      "name": "AutoByteus VPN",
+      "description": "Your own VPN between your computers and phones. Start it on one computer; the others join with a code. No other server software and no administrator password. Downloads about 5 MB on install.",
+      "version": "1.0.0",
+      "contractVersion": 6,
+      "offeredOn": "every-node",
+      "provides": "private-network",
+      "ownerRun": true,
+      "platforms": [
+        "darwin-arm64",
+        "darwin-x64",
+        "linux-x64",
+        "linux-arm64",
+        "win32-x64"
+      ],
+      "translations": {
+        "zh-CN": {
+          "name": "AutoByteus VPN",
+          "description": "在你的电脑和手机之间建立你自己的 VPN。在一台电脑上启动它，其他电脑用加入码加入。无需其他服务器软件，也无需管理员密码。安装时下载约 5 MB。"
+        }
+      },
+      "packageUrl": "https://github.com/AutoByteus/autobyteus-extensions/releases/download/private-network-autobyteus-v1.0.0/private-network-autobyteus-1.0.0.tar.gz",
+      "sha256": "f12f56ce4e3d70135c6e4e9a4a1030f220d665c15ec17cfa6e4fd5d373c9e99c"
     }
   ]
 }

@@ -1,4 +1,4 @@
-// The Desktop Control extension's server part (id `desktop-control`, contract version 6, autobyteus-60) against a
+// The Desktop Control extension's server part (id `desktop-control`, contract version 7, autobyteus-60) against a
 // scripted session program: every end of a session, what is stored, what the card shows and what an agent is told.
 // Nothing here touches a desktop; the real program is run by tests/desktop-control-live/, on request.
 import assert from 'node:assert/strict'
@@ -192,15 +192,15 @@ afterEach(async () => {
 })
 after(async () => { if (root) await fs.rm(root, { recursive: true, force: true }) })
 
-test('the description: contract version 6, the desktop-control role, Linux only, on every node, two languages', async () => {
+test('the description: contract version 7, the desktop-control role, Linux only, on every node, two languages', async () => {
   const description = checkDescription(JSON.parse(await fs.readFile('desktop-control/extension.json', 'utf8')), 'desktop-control')
   assert.equal(description.id, 'desktop-control')
-  assert.equal(description.contractVersion, 6)
+  assert.equal(description.contractVersion, 7)
   assert.equal(description.provides, 'desktop-control')
   assert.equal(description.offeredOn, 'every-node')
   assert.deepEqual(description.platforms, ['linux-x64'])
   assert.equal(description.translations['zh-CN'].name, '桌面控制')
-  assert.throws(() => checkDescription({ ...description, contractVersion: 5 }, 'v5'), /provides/) // 5 is another role's
+  assert.throws(() => checkDescription({ ...description, contractVersion: 6 }, 'v6'), /provides/) // 6 was released without the role
 })
 
 test('loaded and not started (Off): not ready, no message', async () => {
