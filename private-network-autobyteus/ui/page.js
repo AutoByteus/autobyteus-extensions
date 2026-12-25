@@ -1,10 +1,12 @@
 // AutoByteus VPN's page (AutoByteus extension contract §5). It talks to the part's own actions only through the message
 // bridge; it has no network. It asks `page` every 2 seconds while it is open. The actions answer values and refusal
-// codes; every sentence is in texts.js.
+// codes; every sentence is in texts.js. A phone's code is the program's drawing: the page never has its key as text.
 
 // What a cloud server runs to start the VPN there (the launcher's `vpn` command).
 const COMMAND = 'curl -fsSL https://raw.githubusercontent.com/AutoByteus/autobyteus-workspace/personal/scripts/public/docker/autobyteus-docker.sh | bash -s -- vpn';
 const PROVIDERS = [['strato', 'STRATO'], ['noip', 'No-IP'], ['dynu', 'Dynu']];
+/** While the computer has one of these problems, a device that is added could not connect. */
+const NO_NEW_DEVICE = ['portInUse', 'anotherNetwork'];
 /** A refusal code whose sentence has another name in texts.js. */
 const SENTENCE_OF = { NO_ADDRESS: 'unknownTitle', NAME_MISSING: 'nameFirst', CANNOT_START: 'windowsText' };
 
@@ -25,12 +27,15 @@ async function act(name, input) {
 }
 
 let language = null;
+/** What another page of AutoByteus asked this one to open (contract §5, the first message), until `page` has answered. */
+let toOpen = null;
 addEventListener('message', (event) => {
   if (event.source !== parent) return;
   const message = event.data || {};
   if (typeof message.locale === 'string') {
     language = message.locale === 'zh-CN' ? 'zh-CN' : 'en';
     document.documentElement.lang = language;
+    if (message.open) toOpen = message.open;
     refresh();
     return;
   }
@@ -68,6 +73,8 @@ let view = null; // the last `page` answer
 const ui = {
   off: false, unanswered: false, busy: '', error: {}, help: false, cloud: false, copied: false, ask: '',
   panel: '', from: '', code: null, joined: '', file: false, saved: false, renew: null, keep: null, provider: '',
+  // The phone being added or given a new code, and what is open in its panel.
+  phone: null, portHow: false, portEdit: false, trouble: false,
 };
 
 // ---------------------------------------------------------------- drawing
@@ -91,8 +98,8 @@ function notSetUp() {
     <hr><div class="part"><h3>${h('joinTitle')}</h3><p class="text">${h('joinText')}</p>${joinField()}</div>`;
 }
 
-/** "Change the port" opens in the note that names the port: the address form below may be out of view. */
-const portForm = () => `<label for="port">${h('port')}</label><div class="row">${portInput()}${button('savePort', 'primary', 'save', 'saving')}${button('closePanel', 'secondary', 'cancel')}</div>${error('address')}`;
+/** "Change the port" opens where the port is named: the address form below may be out of view. */
+const portForm = (cancel) => `<label for="port">${h('port')}</label><div class="row">${portInput()}${button('savePort', 'primary', 'save', 'saving')}${button(cancel, 'secondary', 'cancel')}</div>${error('address')}`;
 const portInput = () => `<input id="port" inputmode="numeric" autocomplete="off" style="width:110px" value="${esc(view.port)}">`;
 
 /** What must be done first, else the note about the UDP port until a device has connected from outside. */
@@ -104,31 +111,43 @@ function notice() {
     return `<div class="part"><h3>${h('unknownTitle')}</h3><p class="text">${h('unknownText')}</p><div class="wide">${addressForm(true)}</div></div>`;
   }
   if (view.problem === 'portInUse') {
-    const actions = ui.panel === 'port' ? portForm() : `${error('tryAgain')}<div class="row">${button('tryAgain', 'primary', 'tryAgain', 'starting')}${button('changePort', 'secondary', 'changePort')}</div>`;
-    return box(h('portUsedTitle', values), h(view.devices.length ? 'portUsedText' : 'portUsedFirst'), actions);
+    const actions = ui.panel === 'port' ? portForm('closePanel') : `${error('tryAgain')}<div class="row">${button('tryAgain', 'primary', 'tryAgain', 'starting')}${button('changePort', 'secondary', 'changePort')}</div>`;
+    return box(h('portUsedTitle', values), h(listedDevices().length ? 'portUsedText' : 'portUsedFirst'), actions);
   }
   if (view.problem === 'addressChanged') return box(h('changedTitle'), h('changedText'), addressOpen ? '' : button('useDomain', 'primary', 'useDomain'));
   if (view.problem === 'anotherNetwork') return box(h('awayTitle'), h('awayText'));
   if (view.problem === 'domainRefused') return box(h('refusedTitle', values), h('refusedText'), addressOpen ? '' : button('changeAddress', 'primary', 'enterPassword'));
   if (view.problem === 'domainUnreachable') return box(h('refusedTitle', values), h('unreachText'));
-  return view.portProven ? '' : portNote();
+  // A phone's panel says it itself: once on the page.
+  return view.portProven || ui.phone ? '' : portNote();
 }
 
-function portNote() {
+/** Where the UDP port is opened, and the way to another port: in the note at the top and in a phone's panel. */
+function portSteps(editing, cancel) {
   const cloud = view.placement === 'cloud';
   const values = { port: view.port, lan: view.localAddress };
   let where;
   if (cloud) where = `<p>${h('portOnlyCloud')}</p>`;
   else if (view.placement === 'container') where = `<p>${h('portDocker', values)}</p><p>${h('portHomeDocker')}</p><p>${h('portCloud')}</p>`;
   else where = `<p>${h(view.localAddress ? 'portHome' : 'portHomeNoLan', values)}</p><p>${h('portCloud')}</p>`;
-  const change = cloud ? '' : ui.panel === 'port' ? portForm()
+  const change = cloud ? '' : editing ? portForm(cancel)
     : `<p>${h('portTaken')} <button type="button" class="link inline" id="changePort">${h('changePort')}</button></p>`;
+  return `${where}${change}`;
+}
+
+/** What shows that the port is open, and on a Mac what macOS may ask when the first device connects. */
+const proofLine = () => `<p>${h('portProof')}${view.onMac ? `${language === 'zh-CN' ? '' : ' '}${h('portMac')}` : ''}</p>`;
+
+function portNote() {
+  const cloud = view.placement === 'cloud';
+  const values = { port: view.port };
   const help = ui.help ? `<ul>${view.onMac ? `<li>${h('helpMac')}</li>` : ''}<li>${h('help1')}</li>${cloud ? '' : `<li>${h('help2')}</li><li>${h('help3')}</li>`}</ul>` : '';
-  // macOS asks when the first device connects, often while the owner is at that device: this note is what he read before.
-  const mac = view.onMac ? `${language === 'zh-CN' ? '' : ' '}${h('portMac')}` : '';
-  return `<div class="note"><h3>${h('portTitle', values)}</h3>${where}${change}<p>${h('portProof')}${mac}</p>
+  return `<div class="note"><h3>${h('portTitle', values)}</h3>${portSteps(ui.panel === 'port', 'closePanel')}${proofLine()}
     ${fold('help', ui.help, 'portHelp')}${help}</div>`;
 }
+
+/** A phone that has not connected is not a device yet: its code is all there is of it. */
+const listedDevices = () => view.devices.filter((device) => !(device.kind === 'phone' && device.state === 'new'));
 
 function deviceRow(device) {
   const old = device.state === 'old';
@@ -137,14 +156,16 @@ function deviceRow(device) {
   const id = esc(device.id);
   const name = { name: device.name };
   const ask = ui.ask === device.id ? `<div class="ask"><p>${h(device.kind === 'phone' ? 'removePhone' : 'removeAsk', name)}</p>${error('remove')}<div class="row">${button('cancelAsk', 'secondary', 'cancel')}${button('removeYes', 'danger', 'remove')}</div></div>` : '';
-  // A new code for a device that stays in the list: a computer pastes it, a file is saved at once, a phone scans it in
-  // Phone Setup.
+  // A new code for a device that stays in the list: a computer pastes it, a file is saved at once, a phone scans it here.
   const renew = ui.renew?.id === device.id && old ? renewPanel(device) : '';
-  const renewLabel = device.kind === 'file' ? 'newFile' : 'newCode';
-  const actions = ui.ask === device.id ? '<span></span>' : `<span class="row" style="gap:14px;justify-content:flex-end">${old && !renew
-    ? `<button type="button" class="link" id="renew-${id}" data-renew="${id}" aria-label="${h(renewLabel)}: ${esc(device.name)}">${h(renewLabel)}</button>` : ''
+  const panel = ui.phone?.id === device.id;
+  const renewLabel = { file: 'newFile', phone: 'newQr' }[device.kind] ?? 'newCode';
+  const rowLink = (kind, label) => `<button type="button" class="link" id="${kind}-${id}" data-${kind}="${id}" aria-label="${h(label)}: ${esc(device.name)}">${h(label)}</button>`;
+  const connect = device.kind === 'phone' && device.state === 'connected' && !device.paired && !panel ? rowLink('connect', 'connectAb') : '';
+  const actions = ui.ask === device.id ? '<span></span>' : `<span class="row" style="gap:14px;justify-content:flex-end">${connect}${old && !renew && !panel ? rowLink('renew', renewLabel) : ''
   }<button type="button" class="quiet" id="remove-${id}" data-remove="${id}" aria-label="${h('remove')} ${esc(device.name)}">${h('remove')}</button></span>`;
-  return `<li><div class="device"><span class="dot${device.state === 'connected' ? ' on' : ''}" aria-hidden="true"></span><span><b>${esc(device.name)}</b> <span class="state${old ? ' told' : ''}">${esc(state)}</span></span>${actions}</div>${ask}${renew}</li>`;
+  const code = panel && ui.phone.renew ? `<div style="margin-top:8px">${phonePanel()}</div>` : '';
+  return `<li><div class="device"><span class="dot${device.state === 'connected' ? ' on' : ''}" aria-hidden="true"></span><span><b>${esc(device.name)}</b> <span class="state${old ? ' told' : ''}">${esc(state)}</span></span>${actions}</div>${ask}${renew}${code}</li>`;
 }
 
 function renewPanel(device) {
@@ -157,7 +178,7 @@ function renewPanel(device) {
 
 /** After Save: the devices that don't know the new address or port, by name. */
 function told() {
-  const names = view.devices.filter((device) => device.state === 'old').map((device) => device.name);
+  const names = listedDevices().filter((device) => device.state === 'old').map((device) => device.name);
   if (!names.length || view.problem === 'addressChanged') return '';
   return `<p class="told" role="status">${h(names.length > 1 ? 'toldMany' : 'toldOne', { names: listed(names) })}</p>`;
 }
@@ -203,11 +224,15 @@ function server() {
   // While something must be fixed first, that is the one main action.
   const main = view.problem ? 'secondary' : 'primary';
   const unfound = view.problem === 'noAddress';
-  // A new device could not connect to a server whose port is taken, or which is on another network.
-  const add = !['portInUse', 'anotherNetwork'].includes(view.problem) && ui.panel !== 'computer'
+  // A new device could not connect to a server whose port is taken, or which is on another network. A panel takes
+  // the place of the two buttons.
+  const add = !NO_NEW_DEVICE.includes(view.problem) && ui.panel !== 'computer' && !ui.phone
     ? `<div class="row">${button('addComputer', main, 'addComputer')}${button('addPhone', main, 'addPhone')}</div>` : '';
-  const hint = told() || (view.addressKind === 'ip' && view.placement !== 'cloud' && !view.problem && view.devices.length ? `<p class="text">${h('addressHint')}</p>` : '');
-  const devices = `<div class="part"><h3>${h('devices')}</h3>${view.devices.length ? `<ul class="devices">${view.devices.map(deviceRow).join('')}</ul>` : ui.panel === 'computer' ? '' : `<p class="text">${h('none')}</p>`}${add}${computerPanel()}</div>`;
+  const rows = listedDevices();
+  const hint = told() || (view.addressKind === 'ip' && view.placement !== 'cloud' && !view.problem && rows.length ? `<p class="text">${h('addressHint')}</p>` : '');
+  const list = rows.length ? `<ul class="devices">${rows.map(deviceRow).join('')}</ul>` : ui.panel === 'computer' || ui.phone ? '' : `<p class="text">${h('none')}</p>`;
+  const adding = ui.phone && !ui.phone.renew ? phonePanel() : '';
+  const devices = `<div class="part"><h3>${h('devices')}</h3>${list}${add}${computerPanel()}${adding}</div>`;
   const line = `<div class="row"><span>${h('addressPort', { address: view.address, port: view.port })}</span><button type="button" class="link" id="changeAddress">${h('change')}</button></div>${hint}`;
   // Without an address (its port taken before one was found) there is nothing to show until the form opens.
   const address = view.address === null && ui.panel !== 'address' ? ''
@@ -255,14 +280,20 @@ function draw() {
 let asking = false;
 let askAgain = false;
 let cardSaid = '';
+/** The number of the last `page` question, and of the one that `view` answers. */
+let question = 0;
+let answered = 0;
+
 async function refresh() {
   // An answer already under way may be from before what was just done: it is asked again.
   if (asking) { askAgain = true; return; }
   asking = true;
   do {
     askAgain = false;
+    const number = ++question;
     try {
       view = await call('page');
+      answered = number;
       ui.off = false;
       ui.unanswered = false;
     } catch (failure) {
@@ -274,11 +305,14 @@ async function refresh() {
   asking = false;
   const code = view?.lastCode;
   if (ui.panel === 'computer' && ui.code && code?.id === ui.code.id && code.joined) ui.joined = code.joined;
+  const next = view ? followPhone() : false;
   // The card reads the list now when what it says may have changed.
   const now = JSON.stringify([ui.off, view?.state, view?.answers, view?.problem, view?.devices?.map((device) => [device.name, device.lastSeenAt !== null])]);
   if (cardSaid && now !== cardSaid) post({ statusChanged: true });
   cardSaid = now;
   draw();
+  if (next && document.activeElement === document.body) document.getElementById('phoneNext')?.focus({ preventScroll: true });
+  openAsked();
 }
 setInterval(() => { if (language) refresh(); }, 2000);
 
@@ -301,9 +335,10 @@ async function run(id, key, work) {
   await refresh();
 }
 const closePanel = () => {
-  Object.assign(ui, { panel: '', from: '', code: null, joined: '', copied: false, file: false, saved: false, renew: null, keep: null, provider: '' });
+  Object.assign(ui, { panel: '', from: '', code: null, joined: '', copied: false, file: false, saved: false, renew: null, keep: null, provider: '', phone: null, portHow: false, portEdit: false, trouble: false });
   ui.error = {};
 };
+
 const newCode = () => run('addComputer', 'add', async () => {
   closePanel();
   ui.panel = 'computer';
@@ -331,7 +366,7 @@ function renew(id) {
   closePanel();
   ui.ask = '';
   const device = view.devices.find((each) => each.id === id);
-  if (device.kind === 'phone') { post({ openPage: 'phoneSetup', device: id }); return; }
+  if (device.kind === 'phone') { opener = `renew-${id}`; newPhone(id); return; }
   run('renew', 'renew', async () => {
     ui.renew = { id, done: null };
     draw();
@@ -344,9 +379,11 @@ function renew(id) {
 let opener = '';
 /** Cancel, Close and Escape: the focus goes back to the button that opened the form. */
 function leaveForm() {
+  const phone = ui.phone;
   closePanel();
   draw();
-  document.getElementById(opener)?.focus({ preventScroll: true });
+  // The row's link may be gone with what was done there.
+  (document.getElementById(opener) ?? (phone && document.getElementById('addPhone')))?.focus({ preventScroll: true });
 }
 function openForm(from, focus, panel = 'address') {
   opener = document.activeElement?.id ?? '';
@@ -382,7 +419,13 @@ const ON = {
   copy: () => copy('made'),
   help: () => { ui.help = !ui.help; },
   addComputer: () => { opener = 'addComputer'; newCode(); },
-  addPhone: () => post({ openPage: 'phoneSetup' }),
+  addPhone: () => { opener = 'addPhone'; newPhone(null); },
+  newPhoneCode: () => newPhone(ui.phone.renew ? ui.phone.id : null),
+  phoneNext: () => post({ openPage: 'phoneSetup' }),
+  closePhone: leaveForm,
+  portHow: () => { ui.portHow = !ui.portHow; ui.portEdit = false; },
+  cancelPort: () => { ui.portEdit = false; delete ui.error.address; draw(); document.getElementById('changePort')?.focus({ preventScroll: true }); },
+  trouble: () => { ui.trouble = !ui.trouble; },
   openNodes: () => post({ openPage: 'manageNodes' }),
   closeRenew: () => { ui.renew = null; delete ui.error.renew; },
   fileLink: () => { ui.file = true; },
@@ -401,12 +444,19 @@ const ON = {
   leaveYes: () => run('leaveYes', 'leave', async () => { await act('leave'); ui.ask = ''; }),
   changeAddress: () => openForm('', view.problem === 'domainRefused' ? 'password' : 'address'),
   useDomain: () => openForm('domain', 'address'),
-  // Without an address there is no port to save on its own: the form with both opens.
-  changePort: () => (view.address === null ? openForm('', 'address') : openForm('', 'port', 'port')),
+  changePort: () => {
+    // In a phone's panel the form opens there, so that the panel stays.
+    if (ui.phone && !view.problem) { ui.portEdit = true; draw(); document.getElementById('port')?.select(); return; }
+    // Without an address there is no port to save on its own: the form with both opens.
+    if (view.address === null) openForm('', 'address'); else openForm('', 'port', 'port');
+  },
   // The port alone: the address and its domain update stay, with the saved password.
   savePort: () => run('savePort', 'address', async () => {
-    await act('setAddress', { address: view.address, port: portTyped(), domainUpdate: view.domainUpdate });
-    closePanel();
+    const saved = await act('setAddress', { address: view.address, port: portTyped(), domainUpdate: view.domainUpdate });
+    const phone = ui.phone;
+    // The code holds the port: a phone being added gets a new one, unless no phone could connect now.
+    if (!phone || NO_NEW_DEVICE.includes(saved.problem)) closePanel();
+    else await newPhone(phone.renew ? phone.id : null, { portHow: true });
   }),
   keep: () => { ui.keep = document.getElementById('keep').checked; },
   saveAddress,
@@ -417,7 +467,10 @@ root.addEventListener('click', (event) => {
   if (event.target.matches('[readonly]')) { event.target.select(); return; }
   const pressed = event.target.closest('button,input[type=checkbox]');
   if (!pressed) return;
-  if (pressed.dataset.remove) { ui.ask = pressed.dataset.remove; ui.renew = null; delete ui.error.remove; }
+  if (pressed.dataset.remove) {
+    if (ui.phone?.renew) closePanel();
+    ui.ask = pressed.dataset.remove; ui.renew = null; delete ui.error.remove;
+  } else if (pressed.dataset.connect) post({ openPage: 'phoneSetup' });
   else if (pressed.dataset.renew) renew(pressed.dataset.renew);
   else ON[pressed.id]?.();
   draw();
@@ -426,12 +479,12 @@ root.addEventListener('input', (event) => { if (event.target.id === 'address') d
 root.addEventListener('change', (event) => { if (event.target.id === 'provider') { ui.provider = event.target.value; draw(); } });
 root.addEventListener('keydown', (event) => {
   if (event.key === 'Escape') {
-    if (ui.ask) { ui.ask = ''; draw(); } else if (ui.panel) leaveForm();
+    if (ui.ask) { ui.ask = ''; draw(); } else if (ui.portEdit) ON.cancelPort(); else if (ui.panel || ui.phone) leaveForm();
     return;
   }
   if (event.key !== 'Enter') return;
   const go = {
-    port: ui.panel === 'port' ? 'savePort' : 'saveAddress', code: 'join', address: 'saveAddress', password: 'saveAddress',
+    port: ui.panel === 'port' || ui.portEdit ? 'savePort' : 'saveAddress', code: 'join', address: 'saveAddress', password: 'saveAddress',
     updateAddress: 'saveAddress', user: 'saveAddress', fileName: 'saveFile',
   }[event.target.id];
   if (go) ON[go]();

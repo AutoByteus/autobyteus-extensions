@@ -1,4 +1,4 @@
-// The extension package layout and description rules (AutoByteus extension contract, versions 1 to 7, §1 and §2).
+// The extension package layout and description rules (AutoByteus extension contract, versions 1 to 8, §1 and §2).
 import fs from 'node:fs/promises'
 import path from 'node:path'
 
