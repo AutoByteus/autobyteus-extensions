@@ -2,7 +2,7 @@
   "id": "private-network-autobyteus",
   "name": "AutoByteus VPN",
   "description": "Your own VPN between your computers and phones. Start it on one computer; the others join with a code. No other server software and no administrator password. Downloads about 5 MB on install.",
-  "version": "1.1.0",
+  "version": "1.1.1",
   "contractVersion": 9,
   "offeredOn": "every-node",
   "provides": "private-network",
