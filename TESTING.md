@@ -55,7 +55,7 @@ need a clean checkout of the commit. Follow `.github/workflows/release-extension
 Check the archive and checksum under dist/. This is a local check, not a tag,
 publication or catalog update. A macOS run does not cover Linux-only tests.
 
-The release job installs the newest Node 22 (`node-version: 22`), which can be newer than the one here. Run this
+The release job takes the Node 22 that the runner holds (`node-version: 22`), which can be newer than the one here. Run this
 build with that version (from nodejs.org, checked against its SHASUMS256.txt): a suite that passes on an older Node
 can fail there.
 
