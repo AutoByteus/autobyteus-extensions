@@ -745,6 +745,7 @@ test('the lifecycle stop during a start cancels it within the bound, behind no a
   const starting = part.actions.start(ctx, { json: { hostFolders: FOLDERS } })
   const queued = part.actions.start(ctx, { json: { hostFolders: FOLDERS } })
   await started(ctx)
+  await until(async () => sleeping(42), 'the start\'s program running')
   const startedAt = Date.now()
   await part.stop(ctx)
   assert.ok(Date.now() - startedAt < 5_000, `stopped in ${Date.now() - startedAt} ms`)
