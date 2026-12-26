@@ -204,14 +204,21 @@ test('a program that stops is started again with its state; what it printed is l
   assert.equal(crash, 'program stopped unexpectedly (exit 3): visit <link> with <auth key>')
 })
 
-test('a stop during start leaves no program running; without the node\'s socket the start says so', async () => {
+test('a stop during start leaves no program running; without the node\'s socket the start says so', async (t) => {
   await part.install(ctxOf())
+  // The start is held at its state folder, before the program is launched.
+  const { mkdir } = fs
+  let holding = false, goOn
+  const held = new Promise((resolve) => { goOn = resolve })
+  const state = path.join(ctxOf().dir, 'state')
+  t.mock.method(fs, 'mkdir', async (folder, options) => { if (folder === state) { holding = true; await held } return mkdir(folder, options) })
   const starting = part.start(ctxOf())
+  await waitFor(() => holding)
   // While the start is in progress: starting.
   assert.deepEqual(await part.status(ctxOf()), { ready: false, message: 'Starting the network program…' })
   await part.stop(ctxOf())
+  goOn()
   await starting.catch(() => undefined)
-  await new Promise((r) => setTimeout(r, 200))
   // CR-T5-005: the stop won: off, not "starting" (the app's approved wording for an installed extension that is off).
   assert.deepEqual(await part.status(ctxOf()), { ready: false, message: 'Tailscale is installed but turned off on this node.' })
   await assert.rejects(part.start(ctxOf([], [], null)), /does not give Tailscale its connection socket\. Update AutoByteus\./)

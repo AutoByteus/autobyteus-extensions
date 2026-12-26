@@ -289,6 +289,7 @@ async function connected(options) {
   await rowState(made.laptop, made.office, 'available')
   await made.laptop.act('connect', { nodeId: made.office.nodeId, name: 'projects' })
   await rowState(made.laptop, made.office, 'connected')
+  await until(async () => (await made.laptop.json('connections.json').catch(() => [])).length === 1, 'the record')
   return made
 }
 
@@ -396,7 +397,7 @@ test('a disk macOS refuses is said at the form, and nothing is kept', async () =
   assert.deepEqual(await office.act('share', { name: 'projects', folder }), {})
   const state = await until(async () => {
     const now = await office.state()
-    return now.shareFailure && now
+    return now.shareFailure && !now.busy && now
   }, 'the refusal')
   // With what was typed, so that a page opened again shows it.
   assert.deepEqual([state.share, state.shareFailure], [null, { code: 'notAllowed', disk: 'BigDisk', name: 'projects', folder }])
@@ -799,6 +800,7 @@ test('a disk service still at work when stop() returned does not take a newer mo
   await laptop.control('umount-blocked', true)
   await laptop.control('diskutil-lingers', true) // the folder is gone, but the command returns a second later
   await laptop.stop()
+  await until(() => !fsSync.existsSync(path.join(laptop.fake, 'diskutil-lingers')), 'the disk service taking the folder')
   await letThrough(laptop)
   await fs.rm(path.join(laptop.fake, 'umount-blocked'))
   await laptop.start()
@@ -806,6 +808,8 @@ test('a disk service still at work when stop() returned does not take a newer mo
   await until(() => doors() === 1, 'the old door stopped')
   assert.equal(await mounted(laptop, 'projects'), true)
   assert.doesNotMatch(laptop.logs.join('\n'), /unmounting failed/)
+  await laptop.stop()
+  await until(() => doors() === 0, 'the last door stopped')
 })
 
 test('turned off while an unmount that fails is still going on, a connection is not taken up again', async () => {

@@ -1,5 +1,6 @@
 // C-1..7 through the real part, a small launcher archive, and a loopback-only endpoint.
 import assert from 'node:assert/strict'
+import { spawnSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
 import fs from 'node:fs/promises'
 import http from 'node:http'
@@ -41,7 +42,7 @@ if (args[0] === 'prepare') {
     log('up')
     console.log(JSON.stringify({type: 'listening', port: server.address().port}))
     if (process.env.TEST_CRASH) setTimeout(() => { console.error('Model crashed.'); process.exit(1) }, 100)
-  }), 100)
+  }), Number(process.env.TEST_LOAD_MS ?? 100))
 }
 `
 const archive = packTarGz([{ name: 'bin/voice-input-worker', data: Buffer.from(launcher) }])
@@ -103,7 +104,7 @@ beforeEach(async () => {
 afterEach(async () => {
   await part.stop(ctx)
   await fs.rm(ctx.dir, {recursive:true,force:true})
-  for (const k of ['TEST_PAUSE','TEST_PREPARE_FAIL','TEST_CRASH','TEST_FAIL','TEST_EVENTS']) delete process.env[k]
+  for (const k of ['TEST_PAUSE','TEST_PREPARE_FAIL','TEST_CRASH','TEST_FAIL','TEST_LOAD_MS','TEST_EVENTS']) delete process.env[k]
 })
 
 test('Auto describes language detection in both locales and the HTML fallback', async () => {
@@ -432,13 +433,18 @@ test('port taken: the saved address can be turned off and a new one used', async
 })
 
 test('stop aborts start before listening; no stale late start after a provider change', async () => {
+  process.env.TEST_LOAD_MS = '60000' // no start of this test comes to listen
+  // Server processes of this test: their command lines hold its folder's name (`pgrep` reads a pattern: not the path).
+  const servers = () => spawnSync('/usr/bin/pgrep', ['-f', path.basename(ctx.dir)]).status
   await builtIn()
   await reach('loading')
+  await until(() => servers() === 0)
   const started = Date.now()
   await part.stop(ctx)
   assert.ok(Date.now() - started < 4500)
   await part.start(ctx)
   await endpoint()
   await reach('ready-server')
+  await until(() => servers() === 1)
   assert.doesNotMatch(await events(), /up/)
 })
