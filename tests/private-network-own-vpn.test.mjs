@@ -195,6 +195,7 @@ test('the page: the facts in use, a VPN that connects while it is open, Stop usi
   assert.ok(!/console\.(log|info|warn|error)/.test(html), 'the page logs nothing')
   const script = html.slice(html.indexOf('<script>') + '<script>'.length, html.lastIndexOf('</script>'))
   const calls = []
+  let open = 0
   const intervals = []
   const listeners = { window: [], document: [] }
   let turnedOff = false
@@ -206,13 +207,14 @@ test('the page: the facts in use, a VPN that connects while it is open, Stop usi
     postMessage(message) {
       if (!message.call) return
       calls.push(message.call)
+      open += 1
       const answer = turnedOff
         ? Promise.reject(new Error('private-network-own-vpn is turned off on this node.'))
         : part.actions[message.call](ctx, { json: message.input, bytes: null })
       answer.then(
         (output) => listeners.window.forEach((fn) => fn({ source: parent, data: { id: message.id, ok: true, output } })),
         (error) => listeners.window.forEach((fn) => fn({ source: parent, data: { id: message.id, ok: false, error: error.message } })),
-      )
+      ).finally(() => { open -= 1 })
     },
   }
   const document = {
@@ -229,7 +231,14 @@ test('the page: the facts in use, a VPN that connects while it is open, Stop usi
     ResizeObserver: class { observe() {} }, MutationObserver: class { observe() {} },
     NodeFilter: { SHOW_TEXT: 4 },
   })
-  const settle = () => new Promise((resolve) => setTimeout(resolve, 20))
+  /** Until the page has the answer to every call it made. */
+  const settle = async () => {
+    const deadline = Date.now() + 5_000
+    do {
+      assert.ok(Date.now() < deadline, 'a call of the page was not answered')
+      await new Promise((resolve) => setTimeout(resolve, 5))
+    } while (open > 0)
+  }
   const tick = async () => { for (const timer of intervals) timer.fn(); await settle() }
   await settle()
   assert.ok(root.innerHTML.includes('No VPN found on this computer.'))
