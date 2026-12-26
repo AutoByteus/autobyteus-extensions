@@ -330,9 +330,9 @@ entry: its `extension.json` fields (`provides` included) plus `packageUrl` and `
 (`shared-file-system-v1.0.0`) → its catalog entry and the catalog. A package whose `PROGRAM_SHA256` still holds
 placeholders is never released.
 
-**Desktop Control's order** (each step on the founder's word): the AutoByteus app that reads contract version 7
-(autobyteus-60) is released first; then the package (`desktop-control-v1.0.0`), then its catalog entry: its
-`extension.json` fields (`provides` included) plus `packageUrl` and `sha256` from that release.
+**Desktop Control's order** (each step on the founder's word): the AutoByteus app that reads its contract version is
+released first (version 8 for 2.0.0); then the package (`desktop-control-v<version>`), then its catalog entry: its
+`extension.json` fields (`agentTools` included) plus `packageUrl` and `sha256` from that release.
 
 1. **A package.** Raise the version in `<id>/extension.json`, merge, then push the tag `<id>-v<version>` (for example
    `voice-input-v2.0.0`). The workflow *Release an extension* tests, packs and publishes `<id>-<version>.tar.gz` and
