@@ -266,12 +266,14 @@ const run = (command, args, { env, timeoutMs, signal }) => new Promise((resolve)
   let stdout = ''
   let stderr = ''
   let settled = false
-  const killGroup = () => {
+  const killGroup = (rounds = 100) => {
     try {
       process.kill(-child.pid, 'SIGKILL')
     } catch {
       child.kill('SIGKILL')
+      return
     }
+    if (rounds > 1) setTimeout(killGroup, 10, rounds - 1)
   }
   const onAbort = () => { killGroup(); settle({ code: null, stdout, stderr: `${stderr}\ncancelled`, cancelled: true }) }
   const settle = (result) => {
