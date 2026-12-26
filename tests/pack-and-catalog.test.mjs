@@ -10,7 +10,7 @@ import { test } from 'node:test'
 import { checkCatalog } from '../scripts/check-catalog.mjs'
 import { packExtension } from '../scripts/pack.mjs'
 import { readTarGz } from '../scripts/lib/tar-gz.mjs'
-import { packageFiles } from '../scripts/lib/extension-package.mjs'
+import { checkDescription, packageFiles } from '../scripts/lib/extension-package.mjs'
 
 const tmp = () => fs.mkdtemp(path.join(os.tmpdir(), 'extensions-release-'))
 
@@ -80,4 +80,92 @@ test('the package holds server/index.mjs alone before contract version 7, and al
   assert.deepEqual(await names(7), ['extension.json', 'server/index.mjs', 'server/program.py', 'ui/index.html'])
   await fs.rm(path.join(folder, 'server', 'index.mjs'))
   await assert.rejects(names(7), /server\/index\.mjs is missing/)
+})
+
+// The same values AutoByteus refuses (its tests/fixtures/extensions/contract-8/refused-descriptions.json).
+const REFUSED_TOOLS = [
+  ['agentTools is not a list', { name: 'a' }],
+  ['a tool without a description', [{ name: 'a', inputSchema: { type: 'object' } }]],
+  ['a tool without inputSchema', [{ name: 'a', description: 'd' }]],
+  ['a name with a space', [{ name: 'a b', description: 'd', inputSchema: { type: 'object' } }]],
+  ['two tools of one name', [
+    { name: 'a', description: 'd', inputSchema: { type: 'object' } },
+    { name: 'a', description: 'd', inputSchema: { type: 'object' } },
+  ]],
+  ['a description on the outermost inputSchema', [{ name: 'a', description: 'd', inputSchema: { type: 'object', description: 'The arguments.' } }]],
+  ['an outermost inputSchema that is no object', [{ name: 'a', description: 'd', inputSchema: { type: 'string' } }]],
+  ['a type outside the list', [{ name: 'a', description: 'd', inputSchema: { type: 'object', properties: { x: { type: 'null' } } } }]],
+  ['a keyword outside the list', [{ name: 'a', description: 'd', inputSchema: { type: 'object', properties: { x: { type: 'string', default: 'y' } } } }]],
+  ['additionalProperties', [{ name: 'a', description: 'd', inputSchema: { type: 'object', additionalProperties: false } }]],
+  ["a limit on a text's length", [{ name: 'a', description: 'd', inputSchema: { type: 'object', properties: { x: { type: 'string', maxLength: 5 } } } }]],
+  ['enum and pattern together', [{ name: 'a', description: 'd', inputSchema: { type: 'object', properties: { x: { type: 'string', enum: ['y'], pattern: 'y' } } } }]],
+  ['an enum of numbers', [{ name: 'a', description: 'd', inputSchema: { type: 'object', properties: { x: { type: 'integer', enum: [1, 2] } } } }]],
+  ['an array without items', [{ name: 'a', description: 'd', inputSchema: { type: 'object', properties: { x: { type: 'array' } } } }]],
+  ['required naming no property', [{ name: 'a', description: 'd', inputSchema: { type: 'object', required: ['x'] } }]],
+]
+
+const eight = (over = {}) => ({
+  id: 'kit', name: 'Kit', description: '', version: '1.0.0', contractVersion: 8, offeredOn: 'every-node', platforms: ['linux-x64'], ...over,
+})
+
+test('contract version 8: agent tools of every type are accepted, and the refused forms are not packed or listed', () => {
+  const every = { type: 'object', required: ['word'], properties: {
+    word: { type: 'string', enum: ['left', 'right'], description: 'One of two words.' },
+    code: { type: 'string', pattern: '^[0-9]{3}$' },
+    count: { type: 'integer', minimum: 1, maximum: 3 },
+    ratio: { type: 'number', minimum: 0, maximum: 1 },
+    flag: { type: 'boolean' },
+    list: { type: 'array', items: { type: 'string' } },
+    group: { type: 'object', required: ['inner'], properties: { inner: { type: 'integer' } } },
+  } }
+  checkDescription(eight({ needsThisComputer: true, agentTools: [
+    { name: 'use_every_type', description: 'd', aLaterOptionalField: true, inputSchema: every },
+    { name: 'take_nothing', description: 'd', inputSchema: { type: 'object' } },
+  ] }), 'kit')
+  for (const [why, agentTools] of REFUSED_TOOLS) {
+    assert.throws(() => checkDescription(eight({ agentTools }), 'kit'), /kit: invalid agentTools \(/, why)
+  }
+  assert.throws(() => checkDescription(eight({ needsThisComputer: 'yes' }), 'kit'), /needsThisComputer/)
+  for (const field of [{ agentTools: [] }, { needsThisComputer: true }]) {
+    assert.throws(() => checkDescription(eight({ contractVersion: 7, ...field }), 'kit'), new RegExp(Object.keys(field)[0]))
+  }
+})
+
+test('from contract version 8 the package holds skills/**, one skill in each folder, named as its folder', async () => {
+  const folder = await tmp()
+  const write = async (name, text) => {
+    await fs.mkdir(path.dirname(path.join(folder, name)), { recursive: true })
+    await fs.writeFile(path.join(folder, name), text)
+  }
+  for (const name of ['server/index.mjs', 'ui/index.html']) await write(name, 'x')
+  const skill = (name, description = 'Does it.') => `---\nname: ${name}\ndescription: ${description}\n---\n\nHow.\n`
+  const names = async (contractVersion) => {
+    await write('extension.json', JSON.stringify({ contractVersion }))
+    return (await packageFiles(folder)).map((file) => file.name).sort()
+  }
+  const without = ['extension.json', 'server/index.mjs', 'ui/index.html']
+  assert.deepEqual(await names(8), without) // skills/ is optional
+  await write('skills/operate/SKILL.md', skill('operate'))
+  await write('skills/operate/reference/keys.md', 'x')
+  assert.deepEqual(await names(7), without)
+  assert.deepEqual(await names(8), ['extension.json', 'server/index.mjs', 'skills/operate/SKILL.md', 'skills/operate/reference/keys.md',
+    'ui/index.html'])
+  for (const [text, problem] of [
+    [skill('other'), /names the skill operate/],
+    [skill('operate', ''), /needs a description/],
+    ['No frontmatter.\n', /names the skill operate/],
+  ]) {
+    await write('skills/operate/SKILL.md', text)
+    await assert.rejects(names(8), problem)
+  }
+  await write('skills/operate/SKILL.md', skill('operate'))
+  await fs.mkdir(path.join(folder, 'skills', 'empty'))
+  await assert.rejects(names(8), /skills\/empty needs a SKILL\.md/)
+  await fs.rm(path.join(folder, 'skills', 'empty'), { recursive: true })
+  await write('skills/notes.md', 'x')
+  await assert.rejects(names(8), /skills\/notes\.md is not a skill's folder/)
+})
+
+test('the listed catalog entries are valid descriptions', async () => {
+  for (const entry of JSON.parse(await fs.readFile('catalog.json', 'utf8')).extensions) checkDescription(entry, entry.id)
 })

@@ -7,6 +7,7 @@ import path from 'node:path'
 import { setTimeout as sleep } from 'node:timers/promises'
 import { fileURLToPath } from 'node:url'
 import { createPart, LIMITS } from '../../desktop-control/server/index.mjs'
+import { actAs, lookAs } from '../desktop-tool-calls.mjs'
 
 const here = path.dirname(fileURLToPath(import.meta.url))
 const server = path.resolve(here, '../../desktop-control/server')
@@ -96,8 +97,8 @@ export const testDesktop = async ({ screen = [1280, 800] } = {}) => {
       return made
     },
     page: (part) => part.actions.status(ctx),
-    view: (part, id = 'run-a') => part.actions.view(ctx, { json: { run: { id, agentName: 'Live test' } } }),
-    act: (part, action, id = 'run-a') => part.actions.act(ctx, { json: { run: { id, agentName: 'Live test' }, action } }),
+    view: (part, id = 'run-a') => lookAs(part, ctx, { id, agentName: 'Live test' }),
+    act: (part, action, id = 'run-a') => actAs(part, ctx, { id, agentName: 'Live test' }, action),
     record: () => { try { return JSON.parse(fs.readFileSync(path.join(data, 'permission.json'), 'utf8')) } catch { return null } },
     /** The permissions the desktop holds. */
     store: () => gdbus('org.freedesktop.impl.portal.PermissionStore', '/org/freedesktop/impl/portal/PermissionStore', 'org.freedesktop.impl.portal.PermissionStore.List', 'remote-desktop'),
