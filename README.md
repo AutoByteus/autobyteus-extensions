@@ -2,7 +2,7 @@
 
 AutoByteus's extensions: optional capabilities a node installs from Settings → Extensions. This repository holds every
 extension's package (one folder per extension) and the catalog AutoByteus trusts. AutoByteus installs only the
-extensions this catalog lists, signed with AutoByteus's catalog key (the extension contract, versions 1 to 8:
+extensions this catalog lists, signed with AutoByteus's catalog key (the extension contract, versions 1 to 9:
 AutoByteus's `autobyteus-server-ts/docs/modules/extensions.md`).
 
 Rule for every extension: anything valuable lives in the program it downloads or a service AutoByteus runs, never in
@@ -26,7 +26,7 @@ scripts/                pack, check-catalog, sign-catalog
 | `voice-input` | every node | nothing on install; Built-in prepares the transcription server (runtime 0.4.1 in Voice Input 2.0.2) and speech model once |
 | Tailscale (`private-network-tailscale`) | every node | the AutoByteus Tailscale program (pinned 0.2.0, `AutoByteus/autobyteus-tailscale`): this node joins the owner's tailnet as a machine of its own; `provides: "private-network"` |
 | Your VPN (`private-network-own-vpn`) | every node not in a container | nothing: it uses the VPN this computer is already on (WireGuard, OpenVPN, …); `provides: "private-network"`, `networkKind: "routed"`, contract version 2 |
-| AutoByteus VPN (`private-network-autobyteus`) | every node | the AutoByteus VPN program (pinned 0.2.0, `AutoByteus/autobyteus-tailscale`, tag `vpn-v0.2.0`): the owner's own VPN, its server or a computer that joined it; `provides: "private-network"`, `ownerRun`, contract version 8 |
+| AutoByteus VPN (`private-network-autobyteus`) | every node | the AutoByteus VPN program (pinned 0.2.0, `AutoByteus/autobyteus-tailscale`, tag `vpn-v0.2.0`): the owner's own VPN, its server or a computer that joined it; `provides: "private-network"`, `ownerRun`, contract version 9 |
 | Computer Engine (`computer-engine`) | nodes outside containers on Apple silicon Macs or Linux x86_64 | about 1 GB on Mac or 0.90 GiB on Linux, each file pinned by SHA-256: Lima 2.3.1, the Ubuntu 26.04 cloud image, Docker Engine and CLI 29.10.2; about 4 GB of disk after Install, growing with computers' images to 100 GB at most, freed by Remove; `provides: "computer-engine"`, contract version 4 |
 | Shared File System (`shared-file-system`) | Macs and Linux computers not in a container | the AutoByteus file server (pinned 0.3.0, `AutoByteus/autobyteus-file-server`); `provides: "shared-file-system"`, contract version 5 |
 | Desktop Control (`desktop-control`) | nodes outside containers on Linux x64, for GNOME on Wayland | nothing: it uses what a standard Ubuntu desktop has and names a missing package; six agent tools and a skill, contract version 8 |
@@ -316,13 +316,13 @@ fields (`provides`, `networkKind` and `needsHostNetwork` included) plus `package
 **AutoByteus VPN's order** (each step on the founder's word): release the program
 (`AutoByteus/autobyteus-tailscale`, tag `vpn-v0.2.0`; it does not touch that repository's `v…` releases) → fill
 `PROGRAM_SHA256` in `private-network-autobyteus/server/index.mjs` from that release's `SHA256SUMS`, and let its test
-require every pin → release the AutoByteus beta that reads contract version 8 → release the package
+require every pin → release the AutoByteus beta that reads contract version 9 → release the package
 (`private-network-autobyteus-v<version>`) → its catalog entry (`ownerRun` included) and the catalog. A package whose
 `PROGRAM_SHA256` still holds placeholders is never released. An extension developer running their own program build
 sets `AUTOBYTEUS_VPN_PROGRAM_URL`, as for Tailscale above.
 
 A phone is added on the extension's page (`ui/phone.js`): the program draws the WireGuard code, the server part tells
-the node of it (`ctx.privateNetwork.phoneAdded`, contract version 8) before the page has it, and adds to the page's
+the node of it (`ctx.privateNetwork.phoneAdded`, contract version 9) before the page has it, and adds to the page's
 answer whether AutoByteus on each phone is connected. No key is in any text that leaves the program.
 
 **The Computer Engine's order** (each step on the founder's word): the AutoByteus app that reads contract version 4 and

@@ -1,5 +1,5 @@
 // The AutoByteus VPN extension's server part (id `private-network-autobyteus`; AutoByteus extension contract,
-// version 8, §4; `provides: "private-network"`, `ownerRun`).
+// version 9, §4; `provides: "private-network"`, `ownerRun`).
 //
 // It installs the AutoByteus VPN program (`autobyteus-vpn`, released by `AutoByteus/autobyteus-tailscale` as
 // `vpn-v<version>`: WireGuard in userspace, so nothing else on the computer changes and no administrator password is

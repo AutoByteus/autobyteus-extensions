@@ -1,4 +1,4 @@
-// The AutoByteus VPN extension's server part (id `private-network-autobyteus`, contract 8 §4, `provides:
+// The AutoByteus VPN extension's server part (id `private-network-autobyteus`, contract 9 §4, `provides:
 // "private-network"`, `ownerRun`, autobyteus-945, 951) and its page. The part against a scripted program: a real archive and SHA256SUMS served from
 // local files and HTTP (the developer override), whose binary is a small Node script speaking the program's protocol
 // (JSON lines on stdin/stdout, a `ready` event first; README of AutoByteus/autobyteus-tailscale). Every name, address,
@@ -149,10 +149,17 @@ test('the description: ownerRun needs contract 6 and the private-network role', 
   const description = JSON.parse(await fs.readFile(path.resolve('private-network-autobyteus/extension.json'), 'utf8'))
   assert.deepEqual(checkDescription(description, 'here'), description)
   assert.equal(description.ownerRun, true)
-  assert.equal(description.contractVersion, 8, 'a node that cannot be told of a phone\'s code refuses the package')
   assert.throws(() => checkDescription({ ...description, contractVersion: 5 }, 'here'), /ownerRun/)
   assert.throws(() => checkDescription({ ...description, provides: 'computer-engine' }, 'here'), /ownerRun/)
   assert.throws(() => checkDescription({ ...description, ownerRun: 'yes' }, 'here'), /ownerRun/)
+})
+
+// An AutoByteus takes a package only of a contract version it lists. Releases through 1.5.21-beta.13 list 1 to 8 and
+// have no `ctx.privateNetwork.phoneAdded`, so there this package has to read "Needs a newer AutoByteus".
+test('an AutoByteus that reads contract versions up to 8 does not take this package: it declares 9', async () => {
+  const { contractVersion } = JSON.parse(await fs.readFile(path.resolve('private-network-autobyteus/extension.json'), 'utf8'))
+  assert.equal(contractVersion, 9)
+  assert.equal([1, 2, 3, 4, 5, 6, 7, 8].includes(contractVersion), false)
 })
 
 test('a placeholder pin (the package before the program release) refuses install clearly and downloads nothing', async () => {
