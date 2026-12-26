@@ -1469,9 +1469,18 @@ test('each tool asks the computers for the calling run, with its arguments trimm
 })
 
 test('an answer is the value as text and structured; a refusal of the computers keeps its code and message', async () => {
-  const value = { computers: [{ computerId: 'cmp_1', name: null }] }
+  const value = { computers: [{ computerId: 'cmp_1', temporary: false, folders: ['tax'] }] }
   const answered = await callTool(scriptedComputers(value).ctx, 'list_computers', {})
   assert.deepEqual(answered, { content: [{ type: 'text', text: JSON.stringify(value) }], structuredContent: value })
+
+  // As the tools AutoByteus released answered: a field with no value is left out, at any depth; false and 0 stay.
+  const sparse = { computerId: 'cmp_1', name: null, sharedFolders: [], node: { peerName: 'n', agents: [], teams: {} },
+    exitCode: 0, timedOut: false, stdout: '', folders: ['', 'tax'] }
+  const given = { computerId: 'cmp_1', node: { peerName: 'n' }, exitCode: 0, timedOut: false, folders: ['', 'tax'] }
+  const pruned = await callTool(scriptedComputers(sparse).ctx, 'run_in_computer', { computerId: 'cmp_1', argv: ['ls'] })
+  assert.deepEqual(pruned, { content: [{ type: 'text', text: JSON.stringify(given) }], structuredContent: given })
+  const none = await callTool(scriptedComputers({ computers: [] }).ctx, 'list_computers', {})
+  assert.deepEqual(none.structuredContent, {})
 
   const gone = Object.assign(new Error('The computer cmp_1 no longer exists.'), { code: 'COMPUTER_NOT_FOUND' })
   const refused = await callTool(scriptedComputers(gone).ctx, 'destroy_computer', { computerId: 'cmp_1' })

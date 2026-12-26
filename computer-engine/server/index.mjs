@@ -834,8 +834,18 @@ export function createComputerEngine({ builds = BUILDS, host = realHost, env = p
 
 // ── 6. Tools: what an agent asks of its computers ──
 
+/** A result carries only fields with a value, as AutoByteus's own tools do: no null, '', [] or {}, at any depth. */
+const withValues = (value) => {
+  if (Array.isArray(value)) return value.map(withValues)
+  if (value === null || typeof value !== 'object') return value
+  return Object.fromEntries(Object.entries(value).map(([key, child]) => [key, withValues(child)])
+    .filter(([, child]) => !(child === null || child === '' || (typeof child === 'object' && Object.keys(child).length === 0))))
+}
 /** The tool result every runtime reads: the value as text and structured. */
-const answered = (value) => ({ content: [{ type: 'text', text: JSON.stringify(value) }], structuredContent: value })
+const answered = (value) => {
+  const text = JSON.stringify(withValues(JSON.parse(JSON.stringify(value))))
+  return { content: [{ type: 'text', text }], structuredContent: JSON.parse(text) }
+}
 /** `{ error: { code, message } }` in the text too: the native runtime hands the agent only the text of a refusal. */
 const refused = (code, message) => ({ ...answered({ error: { code, message } }), isError: true })
 
