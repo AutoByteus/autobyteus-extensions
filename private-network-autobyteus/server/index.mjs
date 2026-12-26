@@ -1,5 +1,5 @@
 // The AutoByteus VPN extension's server part (id `private-network-autobyteus`; AutoByteus extension contract,
-// version 6, §4; `provides: "private-network"`, `ownerRun`).
+// version 9, §4; `provides: "private-network"`, `ownerRun`).
 //
 // It installs the AutoByteus VPN program (`autobyteus-vpn`, released by `AutoByteus/autobyteus-tailscale` as
 // `vpn-v<version>`: WireGuard in userspace, so nothing else on the computer changes and no administrator password is
@@ -14,7 +14,7 @@
 //   last-known.json   { role, serverName, devices }: what the card and the dialogs say while the program does not run
 //
 // Join codes, WireGuard files, phone codes and the domain password travel only between the program and whoever asked:
-// they are never stored or logged here.
+// they are never stored or logged here. A phone's code is the program's drawing: its key is in no text here.
 import { spawn } from 'node:child_process'
 import { createHash } from 'node:crypto'
 import fs from 'node:fs/promises'
@@ -26,14 +26,14 @@ import { gunzipSync, inflateRawSync } from 'node:zlib'
  * Releasing). A pin that is not a SHA-256 (a placeholder) makes every install from the release refuse (never
  * unchecked); a package is never released with one.
  */
-export const PROGRAM_VERSION = '0.1.0'
+export const PROGRAM_VERSION = '0.2.0'
 const RELEASE_URL = `https://github.com/AutoByteus/autobyteus-tailscale/releases/download/vpn-v${PROGRAM_VERSION}`
 export const PROGRAM_SHA256 = Object.freeze({
-  'darwin-arm64': '85103634d1235b85599f749998e69b56b082849d54c8c4a69cf2aed68da4ab42',
-  'darwin-x64': 'b6e63524588bb0ffb846c665e413d5bc81c33897ad5646ed7e0721c96f075295',
-  'linux-x64': '2de046a03e6c7ee2d929ec4f396c77310231deb0fb89c45d7da4c19e6a8c85b8',
-  'linux-arm64': 'd75e1d76807da434319e884809dbee605b5a224f1c92cd2480384e3f473b2ee0',
-  'win32-x64': '18d638f46c3474ad4edfbcc83150bb680f68df7719e801a7f4eea3704258670a',
+  'darwin-arm64': '3aeb2fe75e00a2d952b24c18cf9f3b7e5d712a28a19db860f778bece10c04568',
+  'darwin-x64': '8f9030e557b8a1760e83b81e2812802cd0724ef75a98380b7a59aef657562785',
+  'linux-x64': '3ebbe35512802f8f6f3161e7d212bb76a7f6016249db3d4d0713a1e848ec3542',
+  'linux-arm64': 'f7d8556b44613d35cd16f47b61167400e4e44b46b57a1a9a3fc75936f0a3659f',
+  'win32-x64': 'd1fecdaee404770c07d998afae373fcbc46f13d60bc7311673b464e9e7e41084',
 })
 /** An extension developer's own program build: a folder (http(s) URL or local path) with the archives and SHA256SUMS. */
 const PROGRAM_URL_ENV = 'AUTOBYTEUS_VPN_PROGRAM_URL'
@@ -405,6 +405,19 @@ async function change(ctx, action, input) {
   return answer
 }
 
+/** The page's answer with the node's facts: this computer's VPN name, and whether AutoByteus on each phone is `paired`. */
+async function pageWithPhones(ctx) {
+  const page = await request(ctx, 'page')
+  if (page.state !== 'server') return page
+  const [role, connected] = await Promise.all([request(ctx, 'status'), ctx.privateNetwork.connectedPhones()])
+  const paired = new Set(connected)
+  return {
+    ...page,
+    node: role.server?.name ?? '',
+    devices: page.devices.map((device) => (device.kind === 'phone' ? { ...device, paired: paired.has(device.id) } : device)),
+  }
+}
+
 /** The named fields of an action's input, and nothing else. */
 const fields = (input, ...names) => Object.fromEntries(names.filter((name) => input?.json?.[name] !== undefined).map((name) => [name, input.json[name]]))
 
@@ -491,12 +504,17 @@ export default {
     async machines(ctx) { return request(ctx, 'machines') },
     /** The desktop's proxy: the relay's port and its per-start credential. */
     async relay(ctx) { return request(ctx, 'relay') },
-    async addPhone(ctx, input) { return request(ctx, 'addPhone', fields(input, 'device')) },
     async phones(ctx) { return request(ctx, 'phones') },
     async namePhone(ctx, input) { return request(ctx, 'namePhone', fields(input, 'device', 'name')) },
 
-    // The extension's page. Every answer is the program's, unchanged: a refusal is data, `{refused: "<code>"}`.
-    async page(ctx) { return request(ctx, 'page') },
+    // The extension's page. An answer is the program's (`page` adds the node's facts): a refusal is data, `{refused: "<code>"}`.
+    async page(ctx) { return pageWithPhones(ctx) },
+    /** A phone's code, new or renewed. The node is told before the page has it: a phone can be faster than the page. */
+    async addPhone(ctx, input) {
+      const answer = await change(ctx, 'addPhone', fields(input, 'device'))
+      if (!answer.refused) await ctx.privateNetwork.phoneAdded(answer.device)
+      return answer
+    },
     async start(ctx, input) {
       // A code and the port note carry what the node knows now; without it the program keeps what it knew.
       await report(ctx).catch(() => undefined)

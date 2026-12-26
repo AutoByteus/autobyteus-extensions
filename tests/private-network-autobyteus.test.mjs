@@ -1,5 +1,5 @@
-// The AutoByteus VPN extension's server part (id `private-network-autobyteus`, contract 6 §4, `provides:
-// "private-network"`, `ownerRun`, autobyteus-945) against a scripted program: a real archive and SHA256SUMS served from
+// The AutoByteus VPN extension's server part (id `private-network-autobyteus`, contract 9 §4, `provides:
+// "private-network"`, `ownerRun`, autobyteus-945, 951) and its page. The part against a scripted program: a real archive and SHA256SUMS served from
 // local files and HTTP (the developer override), whose binary is a small Node script speaking the program's protocol
 // (JSON lines on stdin/stdout, a `ready` event first; README of AutoByteus/autobyteus-tailscale). Every name, address,
 // code and key here is made up.
@@ -18,6 +18,8 @@ import { checkDescription } from '../scripts/lib/extension-package.mjs'
 const CODE = 'abvpn_MADEUPJOINCODE234567'
 /** Shaped like a WireGuard key, plainly not one. */
 const KEY = `${'A'.repeat(43)}=`
+/** Stands for the drawing of a phone's code, which no log may hold. */
+const DRAWING = 'MADEUPDRAWNROWS'
 const PASSWORD = 'made-up-password'
 const PROGRAM = `#!/usr/bin/env node
 const fs = require('node:fs'); const readline = require('node:readline');
@@ -34,7 +36,7 @@ const read = () => { try { return JSON.parse(fs.readFileSync(stateFile, 'utf8'))
 const write = (state) => fs.writeFileSync(stateFile, JSON.stringify(state));
 const role = (status) => ({ message: '', machine: null, range: '10.94.0.0/24', problem: null, ...status });
 const send = (message) => process.stdout.write(JSON.stringify(message) + '\\n');
-setTimeout(() => send({ event: 'ready', result: { version: '0.1.0' } }), 30);
+setTimeout(() => send({ event: 'ready', result: { version: '0.2.0' } }), 30);
 readline.createInterface({ input: process.stdin }).on('line', (line) => {
   const { id, action, input } = JSON.parse(line); log('action ' + action + ' ' + JSON.stringify(input ?? null));
   const ok = (result) => send({ id, ok: true, result });
@@ -51,8 +53,9 @@ readline.createInterface({ input: process.stdin }).on('line', (line) => {
   if (action === 'leave') return becomes({ page: { state: 'new' }, status: { state: 'notJoined' } });
   if (action === 'addComputer') return ok({ id: 'c_1', code: '${CODE}', expiresAt: '2026-01-01T00:30:00Z' });
   if (action === 'makeFile') return ok({ fileName: 'tablet.conf', content: 'PrivateKey = ${KEY}' });
-  if (action === 'addPhone') return ok({ device: 'dev_2', qrText: 'PrivateKey = ${KEY}' });
-  if (action === 'phones') return ok([{ device: 'dev_2', name: 'Pixel', onNetwork: true }]);
+  if (action === 'addPhone') return input.device === 'dev_gone' ? ok({ refused: 'NO_DEVICE' })
+    : ok({ device: 'dev_2', expiresAt: '2026-01-01T00:30:00Z', qr: ['${DRAWING}'] });
+  if (action === 'phones') return ok([{ device: 'dev_2', name: 'Pixel', state: 'connected' }]);
   if (action === 'namePhone') return ok({});
   if (action === 'remove') return input.device === 'dev_2' ? ok(read().page) : ok({ refused: 'NO_DEVICE' });
   if (action === 'setAddress' || action === 'retry') return ok(read().page);
@@ -63,7 +66,7 @@ readline.createInterface({ input: process.stdin }).on('line', (line) => {
 const platform = `${process.platform}-${process.arch === 'x64' ? 'x64' : process.arch}`
 const PLATFORMS = ['darwin-arm64', 'darwin-x64', 'linux-x64', 'linux-arm64', 'win32-x64']
 const binary = process.platform === 'win32' ? 'autobyteus-vpn.exe' : 'autobyteus-vpn'
-const archiveName = `autobyteus-vpn-0.1.0-${platform}.${process.platform === 'win32' ? 'zip' : 'tar.gz'}`
+const archiveName = `autobyteus-vpn-0.2.0-${platform}.${process.platform === 'win32' ? 'zip' : 'tar.gz'}`
 const archive = packTarGz([{ name: binary, data: Buffer.from(PROGRAM), mode: 0o755 }, { name: 'README.md', data: Buffer.from('readme') }])
 const sha = (bytes) => createHash('sha256').update(bytes).digest('hex')
 const HOST = { name: 'Home Mac', runsInContainer: false, inWindowsApp: false, localNetwork: { id: 'gw_made_up', address: '192.168.1.20' } }
@@ -71,12 +74,13 @@ const HOST = { name: 'Home Mac', runsInContainer: false, inWindowsApp: false, lo
 const realTimeout = setTimeout
 
 let server, base, root, programLog, part, n = 0, sums
-let logs, removed, host
+let logs, removed, added, connected, host
 const ctxOf = (progress = []) => ({
   dir: path.join(root, 'data'), platform, log: (line) => logs.push(line), progress: (p) => progress.push(p),
   privateNetwork: {
     callerSocketPath: '/tmp/made-up-caller.sock', nodePort: 29695,
     host: () => host(), deviceRemoved: async (device) => { removed.push(device) },
+    phoneAdded: async (device) => { added.push(device) }, connectedPhones: async () => connected,
   },
 })
 const load = async () => (await import(`${pathToFileURL(path.resolve('private-network-autobyteus/server/index.mjs')).href}?test=${++n}`))
@@ -113,13 +117,15 @@ beforeEach(async () => {
   process.env.AUTOBYTEUS_VPN_PROGRAM_URL = base
   logs = []
   removed = []
+  added = []
+  connected = []
   host = async () => HOST
   await fs.mkdir(ctxOf().dir, { recursive: true })
   part = (await load()).default
 })
 afterEach(async () => { await part.stop(ctxOf()); delete process.env.AUTOBYTEUS_VPN_PROGRAM_URL })
 
-const RELEASE = 'https://github.com/AutoByteus/autobyteus-tailscale/releases/download/vpn-v0.1.0'
+const RELEASE = 'https://github.com/AutoByteus/autobyteus-tailscale/releases/download/vpn-v0.2.0'
 /** Records every fetch and answers 404, so nothing leaves this computer. */
 const recordFetch = () => {
   const original = globalThis.fetch
@@ -148,22 +154,30 @@ test('the description: ownerRun needs contract 6 and the private-network role', 
   assert.throws(() => checkDescription({ ...description, ownerRun: 'yes' }, 'here'), /ownerRun/)
 })
 
+// An AutoByteus takes a package only of a contract version it lists. Releases through 1.5.21-beta.13 list 1 to 8 and
+// have no `ctx.privateNetwork.phoneAdded`, so there this package has to read "Needs a newer AutoByteus".
+test('an AutoByteus that reads contract versions up to 8 does not take this package: it declares 9', async () => {
+  const { contractVersion } = JSON.parse(await fs.readFile(path.resolve('private-network-autobyteus/extension.json'), 'utf8'))
+  assert.equal(contractVersion, 9)
+  assert.equal([1, 2, 3, 4, 5, 6, 7, 8].includes(contractVersion), false)
+})
+
 test('a placeholder pin (the package before the program release) refuses install clearly and downloads nothing', async () => {
   delete process.env.AUTOBYTEUS_VPN_PROGRAM_URL
   const module = await loadWithPins('not-released-yet')
   const progress = []
   const fetched = recordFetch()
   try {
-    await assert.rejects(module.default.install(ctxOf(progress)), /The network program 0\.1\.0 is not released yet, so AutoByteus VPN cannot be installed\. Nothing was downloaded\./)
+    await assert.rejects(module.default.install(ctxOf(progress)), /The network program 0\.2\.0 is not released yet, so AutoByteus VPN cannot be installed\. Nothing was downloaded\./)
   } finally { fetched.restore() }
   assert.deepEqual(fetched.urls, [])
   assert.deepEqual(progress, [])
   await assert.rejects(fs.access(path.join(ctxOf().dir, 'program')))
 })
 
-test('the release pin: all five platforms at v0.1.0 of the VPN program, each the SHA-256 of that release\'s archive', async () => {
+test('the release pin: all five platforms at v0.2.0 of the VPN program, each the SHA-256 of that release\'s archive', async () => {
   const module = await load()
-  assert.equal(module.PROGRAM_VERSION, '0.1.0')
+  assert.equal(module.PROGRAM_VERSION, '0.2.0')
   assert.deepEqual(Object.keys(module.PROGRAM_SHA256).sort(), [...PLATFORMS].sort())
   for (const platformName of PLATFORMS) assert.match(module.PROGRAM_SHA256[platformName], /^[0-9a-f]{64}$/, platformName)
 })
@@ -183,7 +197,7 @@ test('install from a developer folder: the checksum, the binary only, its percen
   await part.install(ctxOf(progress))
   assert.ok(progress.some((p) => /^Downloading the network program · \d+ of \d+ MB$/.test(p.message) && p.percent === 100), JSON.stringify(progress))
   assert.deepEqual(progress.at(-1), { message: 'Checking the network program', percent: null })
-  assert.deepEqual(JSON.parse(await fs.readFile(path.join(ctxOf().dir, 'installation.json'), 'utf8')), { programVersion: '0.1.0', binary })
+  assert.deepEqual(JSON.parse(await fs.readFile(path.join(ctxOf().dir, 'installation.json'), 'utf8')), { programVersion: '0.2.0', binary })
   assert.deepEqual(await fs.readdir(path.join(ctxOf().dir, 'program')), [binary])
   if (process.platform !== 'win32') assert.equal((await fs.stat(path.join(ctxOf().dir, 'program', binary))).mode & 0o111, 0o111)
 })
@@ -199,7 +213,7 @@ test('start runs the program with its state folder and the caller socket, and te
   const [args] = await calls()
   assert.deepEqual(JSON.parse(args.slice('args '.length)), ['--state-dir', path.join(ctxOf().dir, 'state'), '--caller-socket', '/tmp/made-up-caller.sock'])
   await waitFor(async () => (await actions()).includes(`localHost ${JSON.stringify(HOST)}`))
-  assert.ok(logs.includes('program 0.1.0 started'), logs.join('\n'))
+  assert.ok(logs.includes('program 0.2.0 started'), logs.join('\n'))
 })
 
 test('the card says one line for each condition, in both languages, with ready and needsSetup', async () => {
@@ -230,12 +244,40 @@ test('the role: the program\'s status with the card\'s line, and its other answe
     range: '10.94.0.0/24', problem: null, server: { name: 'Home Mac', here: true, port: 51820, devices: ['Laptop'] } })
   assert.equal((await part.actions.machines(ctxOf()))[0].id, 'dev_1')
   assert.deepEqual(await part.actions.relay(ctxOf()), { port: 41234, credential: 'made-up-relay-credential' })
-  assert.deepEqual(await part.actions.addPhone(ctxOf(), { json: {} }), { device: 'dev_2', qrText: `PrivateKey = ${KEY}` })
-  await part.actions.addPhone(ctxOf(), { json: { device: 'dev_2' } })
-  assert.deepEqual(await part.actions.phones(ctxOf()), [{ device: 'dev_2', name: 'Pixel', onNetwork: true }])
+  assert.deepEqual(await part.actions.phones(ctxOf()), [{ device: 'dev_2', name: 'Pixel', state: 'connected' }])
   assert.deepEqual(await part.actions.namePhone(ctxOf(), { json: { device: 'dev_2', name: 'Pixel 9' } }), {})
   const asked = await actions()
-  assert.ok(asked.includes('addPhone {}') && asked.includes('addPhone {"device":"dev_2"}') && asked.includes('namePhone {"device":"dev_2","name":"Pixel 9"}'), asked.join('\n'))
+  assert.ok(asked.includes('namePhone {"device":"dev_2","name":"Pixel 9"}'), asked.join('\n'))
+})
+
+test('a phone\'s code from the page: the node is told before the page has it, and nothing of the answer is logged', async () => {
+  await installAndStart()
+  assert.deepEqual(await part.actions.addPhone(ctxOf(), { json: { extra: 'ignored' } }), { device: 'dev_2', expiresAt: '2026-01-01T00:30:00Z', qr: [DRAWING] })
+  assert.deepEqual(added, ['dev_2'])
+  await part.actions.addPhone(ctxOf(), { json: { device: 'dev_2' } })
+  assert.deepEqual(added, ['dev_2', 'dev_2'])
+  assert.deepEqual(await part.actions.addPhone(ctxOf(), { json: { device: 'dev_gone' } }), { refused: 'NO_DEVICE' })
+  assert.equal(added.length, 2, 'a refusal is no code')
+  const asked = await actions()
+  assert.ok(asked.includes('addPhone {}') && asked.includes('addPhone {"device":"dev_2"}'), asked.join('\n'))
+  const text = logs.join('\n')
+  for (const part of [DRAWING, 'dev_2', '2026-01-01T00:30:00Z']) assert.ok(!text.includes(part), `${part} logged:\n${text}`)
+  assert.ok(logs.includes('addPhone: done') && logs.includes('addPhone: refused (NO_DEVICE)'), text)
+
+  const untellable = { ...ctxOf(), privateNetwork: { ...ctxOf().privateNetwork, phoneAdded: async () => { throw new Error('the node is starting') } } }
+  await assert.rejects(part.actions.addPhone(untellable, { json: {} }), /the node is starting/)
+})
+
+test('the page\'s answer: on a server, this computer\'s name and whether AutoByteus on each phone is connected', async () => {
+  await installAndStart()
+  const devices = [{ id: 'dev_1', kind: 'computer', name: 'Laptop', state: 'connected' }, { id: 'dev_2', kind: 'phone', name: 'Pixel', state: 'connected' },
+    { id: 'dev_3', kind: 'phone', name: 'Galaxy', state: 'away' }]
+  await programIs({ state: 'server', problem: null, devices }, serverStatus())
+  connected = ['dev_2']
+  assert.deepEqual(await part.actions.page(ctxOf()), { state: 'server', problem: null, node: 'Home Mac',
+    devices: [devices[0], { ...devices[1], paired: true }, { ...devices[2], paired: false }] })
+  await programIs({ state: 'member', server: 'Cloud server', answers: true }, { state: 'joined' })
+  assert.deepEqual(await part.actions.page(ctxOf()), { state: 'member', server: 'Cloud server', answers: true })
 })
 
 test('turning off and removing name what they end, also while off; a computer with no connected device asks nothing', async () => {
@@ -369,38 +411,59 @@ test('without the program the card says it is missing', async () => {
   assert.equal(answer.ready, false)
 })
 
-// The page's own two scripts, run with a minimal stand-in for the frame: a scripted `page` answer and a fake root.
-const openPage = async (page, locale = 'en') => {
-  const scripts = await Promise.all(['texts.js', 'page.js'].map((name) => fs.readFile(path.resolve('private-network-autobyteus/ui', name), 'utf8')))
+// The page's own scripts, run with a minimal stand-in for the frame: scripted actions and a fake root.
+const openPage = async (page, locale = 'en', { actions = {}, open, fields = {} } = {}) => {
+  const scripts = await Promise.all(['texts.js', 'phone.js', 'page.js'].map((name) => fs.readFile(path.resolve('private-network-autobyteus/ui', name), 'utf8')))
   const listeners = []
-  const clicks = []
-  const root = { innerHTML: '', querySelectorAll: () => [], contains: () => false, addEventListener: (type, fn) => { if (type === 'click') clicks.push(fn) } }
+  const on = { click: [], keydown: [] }
+  const posted = []
+  const calls = []
+  const answers = { page: () => page(), ...actions }
+  /** What the page sends comes from its own realm: kept as plain values of this one. */
+  const plain = (value) => JSON.parse(JSON.stringify(value))
+  const root = { innerHTML: '', querySelectorAll: () => [], contains: () => false, addEventListener: (type, fn) => on[type]?.push(fn) }
   const parent = {
     postMessage(message) {
-      if (!message.call) return
-      queueMicrotask(() => listeners.forEach((fn) => fn({ source: parent, data: { id: message.id, ok: true, output: page() } })))
+      if (!message.call) { if (!message.resize) posted.push(plain(message)); return }
+      if (message.call !== 'page') calls.push(plain([message.call, message.input]))
+      queueMicrotask(async () => {
+        const output = await answers[message.call](message.input)
+        const data = output instanceof Error ? { id: message.id, ok: false, error: output.message } : { id: message.id, ok: true, output }
+        listeners.forEach((fn) => fn({ source: parent, data }))
+      })
     },
   }
   const documentElement = { getBoundingClientRect: () => ({ height: 100 }), lang: 'en' }
   runInNewContext(scripts.join('\n'), {
     parent, queueMicrotask, Intl,
-    document: { getElementById: (id) => (id === 'root' ? root : null), documentElement, activeElement: null },
+    document: { getElementById: (id) => (id === 'root' ? root : fields[id] ?? null), documentElement, activeElement: null },
     addEventListener: (type, fn) => { if (type === 'message') listeners.push(fn) },
     setInterval: () => 0, setTimeout: () => 0, ResizeObserver: class { observe() {} },
   })
   const settle = () => new Promise((resolve) => realTimeout(resolve, 20))
-  listeners.forEach((fn) => fn({ source: parent, data: { locale } }))
-  await settle()
+  const say = async (data) => { listeners.forEach((fn) => fn({ source: parent, data })); await settle() }
+  await say({ locale, ...(open ? { open } : {}) })
   return {
+    html: () => root.innerHTML,
     text: () => root.innerHTML.replace(/<[^>]*>/g, ' ').replace(/\s+/g, ' '),
-    press: async (id) => {
-      clicks.forEach((fn) => fn({ target: { matches: () => false, closest: () => ({ id, dataset: {} }) } }))
+    posted,
+    calls,
+    /** The page asks again, as it does every 2 seconds. */
+    again: () => say({ locale }),
+    press: async (id, dataset = {}) => {
+      on.click.forEach((fn) => fn({ target: { matches: () => false, closest: () => ({ id, dataset }) } }))
+      await settle()
+    },
+    escape: async () => {
+      on.keydown.forEach((fn) => fn({ key: 'Escape', target: { id: '' } }))
       await settle()
     },
   }
 }
 const serverPage = (extra) => ({ state: 'server', address: '203.0.113.7', addressKind: 'ip', port: 51820, domainUpdate: null,
   localAddress: '192.168.1.20', placement: 'home', onMac: false, portProven: false, problem: null, devices: [], lastCode: null, ...extra })
+/** The "Change the port" link among the port's instructions, as the page offers it now. */
+const portButton = (page) => /class="link inline" id="(\w+)"/.exec(page.html())?.[1]
 
 test('on a Mac the port note says what macOS may ask, and the help says where to allow it', async () => {
   const note = {
@@ -426,4 +489,214 @@ test('on a Mac the port note says what macOS may ask, and the help says where to
   // Once a device has connected from outside, the note is gone, on a Mac too.
   const proven = await openPage(() => serverPage({ onMac: true, portProven: true }))
   assert.ok(!proven.text().includes('autobyteus-vpn'), proven.text())
+})
+
+// ------------------------------------------------------------------------------------- a phone on the page (UIS-001, 002)
+
+const LATER = '2999-01-01T00:00:00Z'
+const madeCode = (device, extra = {}) => ({ device, expiresAt: LATER, qr: ['101', '010', '111'], ...extra })
+/** As the program lists a phone: one that connected once has been seen. */
+const phoneRow = (state, paired = false, extra = {}) => ({ id: 'dev_p', kind: 'phone', name: 'Phone', state, paired,
+  lastSeenAt: state === 'new' ? null : '2026-01-01T00:00:00Z', ...extra })
+
+test('Add a phone: one code with its app, the page notices the phone by itself and leads on', async () => {
+  let devices = []
+  const page = await openPage(() => serverPage({ devices, node: 'Home Mac' }), 'en', { actions: { addPhone: () => { devices = [phoneRow('new')]; return madeCode('dev_p') } } })
+  assert.ok(page.text().includes('Open UDP port 51820'), 'the port note, before a phone is added')
+  await page.press('addPhone')
+  assert.deepEqual(page.calls, [['addPhone', null]])
+  const shown = page.text()
+  for (const words of ['Step 1 of 2', 'Put the phone on your VPN', 'Scan with WireGuard', 'Install the free WireGuard app on the phone.',
+    'In it, tap + and scan this code. Any name will do.', 'Turn on its switch. Another VPN on the phone turns off.', 'Waiting for the phone…',
+    'UDP port 51820 may still be closed: no device has come in from outside yet.', 'The phone doesn’t connect?']) assert.ok(shown.includes(words), `${words}\n${shown}`)
+  // The rows of the code are one drawing with 4 modules of white around it, and a text stands for it.
+  assert.ok(page.html().includes('viewBox="-4 -4 11 11"') && page.html().includes('aria-label="QR code for the WireGuard app"'), page.html())
+  assert.ok(page.html().includes('d="M0 0h1v1h-1zM2 0h1v1h-1zM1 1h1v1h-1zM0 2h3v1h-3z"'), page.html())
+  // The phone that has not connected is no device yet, and the panel stands where the two buttons were.
+  assert.ok(shown.includes('No devices yet.') === false && !shown.includes('Add a computer') && !shown.includes('Not connected yet'), shown)
+  assert.ok(!shown.includes('Open UDP port 51820'), 'the panel says it: once on the page')
+
+  devices = [phoneRow('connected')]
+  await page.again()
+  assert.ok(page.text().includes('✓ The phone is on your VPN.'), page.text())
+  await page.press('phoneNext')
+  assert.deepEqual(page.posted.filter((message) => message.openPage), [{ openPage: 'phoneSetup' }])
+  devices = [phoneRow('away')]
+  await page.again()
+  assert.ok(page.text().includes('The phone left your VPN. Turn on its switch in WireGuard.'), page.text())
+  devices = [phoneRow('connected', true, { name: 'Pixel 9' })]
+  await page.again()
+  assert.ok(page.text().includes('✓ Pixel 9 is connected to Home Mac.') && page.text().includes('Add another phone'), page.text())
+  devices = [phoneRow('away', true, { name: 'Pixel 9' })]
+  await page.again()
+  assert.ok(page.text().includes('✓ Pixel 9 is connected to Home Mac.'), 'a panel that said Connected stays so')
+  await page.press('closePhone')
+  assert.ok(!page.text().includes('is connected to') && page.text().includes('Add a computer'), page.text())
+})
+
+test('a phone\'s code that ran out, or could not be made', async () => {
+  let devices = []
+  let answer = () => { devices = [phoneRow('new')]; return madeCode('dev_p', { expiresAt: '2026-01-01T00:00:00Z' }) }
+  const page = await openPage(() => serverPage({ devices }), 'en', { actions: { addPhone: () => answer() } })
+  await page.press('addPhone')
+  assert.ok(page.text().includes('The code expired.') && page.text().includes('New code'), page.text())
+  answer = () => new Error('the node is starting')
+  await page.press('newPhoneCode')
+  assert.ok(page.text().includes('That did not work. Try again.') && !page.text().includes('the node is starting'), page.text())
+  answer = () => { devices = [phoneRow('new')]; return madeCode('dev_p') }
+  await page.press('newPhoneCode')
+  assert.ok(page.text().includes('Waiting for the phone…'), page.text())
+  // Gone from the list, as the program drops a code that ran out.
+  devices = []
+  await page.again()
+  assert.ok(page.text().includes('The code expired.'), page.text())
+  await page.escape()
+  assert.ok(!page.text().includes('The code expired.'), page.text())
+})
+
+test('a phone\'s New code opens in its row; an answer asked before it says nothing about it', async () => {
+  let devices = [phoneRow('old', true, { name: 'Pixel 9' })]
+  const page = await openPage(() => serverPage({ devices, node: 'Home Mac', portProven: true }), 'en', { actions: { addPhone: () => madeCode('dev_p') } })
+  await page.press('renew-dev_p', { renew: 'dev_p' })
+  assert.deepEqual(page.calls, [['addPhone', { device: 'dev_p' }]])
+  const shown = page.text()
+  for (const words of ['New code for Pixel 9', 'In WireGuard on Pixel 9, delete the old entry.', 'Tap + and scan this code. Any name will do.', 'Turn on its switch.']) {
+    assert.ok(shown.includes(words), `${words}\n${shown}`)
+  }
+  assert.ok(!shown.includes('Step 1 of 2') && !shown.includes('may still be closed') && !shown.includes('Add a phone'), shown)
+  await page.press('trouble')
+  assert.ok(page.text().includes('Check that UDP port 51820 is still open.') && !page.text().includes('Check that the rule says UDP'), page.text())
+  devices = [phoneRow('connected', true, { name: 'Pixel 9' })]
+  await page.again()
+  assert.ok(page.text().includes('✓ Pixel 9 is back on your VPN.'), page.text())
+})
+
+test('a phone whose AutoByteus is not connected: its row leads to Phone Setup, and a new code ends on the next step', async () => {
+  let devices = [phoneRow('connected')]
+  const page = await openPage(() => serverPage({ devices }), 'en', { actions: { addPhone: () => madeCode('dev_p') } })
+  await page.press('connect-dev_p', { connect: 'dev_p' })
+  assert.deepEqual(page.posted.filter((message) => message.openPage), [{ openPage: 'phoneSetup' }])
+  devices = [phoneRow('old')]
+  await page.again()
+  await page.press('renew-dev_p', { renew: 'dev_p' })
+  devices = [phoneRow('connected')]
+  await page.again()
+  assert.ok(page.text().includes('✓ The phone is on your VPN.') && page.text().includes('Next: connect AutoByteus'), page.text())
+  // Removed while its new code stands in its row: there is no row for it any more, so the panel goes and the page's
+  // two buttons are back.
+  devices = []
+  await page.again()
+  assert.ok(!page.text().includes('The phone is on your VPN.') && !page.text().includes('The code expired.'), page.text())
+  assert.ok(page.text().includes('Add a computer') && page.text().includes('Add a phone'), page.text())
+})
+
+test('what Phone Setup asks for opens once, only where the page\'s own button would', async () => {
+  const opened = async (extra, open) => {
+    const page = await openPage(() => serverPage(extra), 'en', { open, actions: { addPhone: () => madeCode('dev_p') } })
+    await page.again()
+    return page.calls
+  }
+  const add = { panel: 'addPhone' }
+  assert.deepEqual(await opened({}, add), [['addPhone', null]])
+  assert.deepEqual(await opened({ problem: 'addressChanged' }, add), [['addPhone', null]])
+  for (const problem of ['portInUse', 'anotherNetwork', 'noAddress']) assert.deepEqual(await opened({ problem }, add), [], problem)
+  assert.deepEqual(await opened({ state: 'member', answers: true }, add), [])
+  const renew = { panel: 'newCode', device: 'dev_p' }
+  assert.deepEqual(await opened({ devices: [phoneRow('old', true)] }, renew), [['addPhone', { device: 'dev_p' }]])
+  assert.deepEqual(await opened({ devices: [phoneRow('connected', true)] }, renew), [], 'it scanned one meanwhile')
+  assert.deepEqual(await opened({ devices: [] }, renew), [], 'the phone is gone')
+})
+
+test('changing the port in a phone\'s panel makes its code anew, and Escape there closes only the port form', async () => {
+  let port = 51820
+  let devices = []
+  const page = await openPage(() => serverPage({ devices, port }), 'en', {
+    fields: { port: { value: '51900', focus() {}, select() {} } },
+    actions: {
+      addPhone: () => { devices = [phoneRow('new')]; return madeCode('dev_p') },
+      setAddress: (input) => { port = input.port; return serverPage({ devices, port }) },
+    },
+  })
+  await page.press('addPhone')
+  await page.press('portHow')
+  assert.ok(page.text().includes('At home: in your router, forward it to this computer, 192.168.1.20.'), page.text())
+  await page.press(portButton(page))
+  assert.ok(page.text().includes('UDP port') && page.html().includes('id="cancelPort"'), page.text())
+  await page.escape()
+  assert.ok(!page.html().includes('id="cancelPort"') && page.text().includes('Waiting for the phone…'), page.text())
+  await page.press(portButton(page))
+  await page.press('savePort')
+  assert.deepEqual(page.calls.map(([name]) => name), ['addPhone', 'setAddress', 'addPhone'])
+  assert.equal(page.calls[1][1].port, 51900)
+  assert.ok(page.text().includes('UDP port 51900 may still be closed') && page.html().includes('id="portHow" aria-expanded="true"'), page.text())
+})
+
+/** A phone's panel with "How to open it" open, on a page whose problem and port can change under it. */
+const panelWithPortHelp = async (before, { setAddress } = {}) => {
+  const now = { problem: before, port: 51820, devices: [] }
+  const page = await openPage(() => serverPage(now), 'en', {
+    fields: { port: { value: '51900', focus() {}, select() {} } },
+    actions: {
+      addPhone: () => { now.devices = [phoneRow('new')]; return madeCode('dev_p') },
+      setAddress: setAddress ?? ((input) => { Object.assign(now, { port: input.port, problem: now.problem === 'portInUse' ? null : now.problem }); return serverPage(now) }),
+    },
+  })
+  await page.press('addPhone')
+  await page.press('portHow')
+  return { page, now }
+}
+/** The form opened in the phone's panel: its own Cancel, and the code still there. */
+const formInPanel = (page) => page.html().includes('id="savePort"') && page.html().includes('id="cancelPort"') && page.html().includes('<figure class="qr">')
+
+test('Change the port in a phone\'s panel while the page reports a problem: the form opens there, and saving makes the new code', async () => {
+  for (const problem of ['addressChanged', 'domainUnreachable']) {
+    const { page } = await panelWithPortHelp(problem)
+    await page.press(portButton(page))
+    assert.ok(formInPanel(page), `${problem}\n${page.text()}`)
+    await page.press('savePort')
+    assert.deepEqual(page.calls.map(([name]) => name), ['addPhone', 'setAddress', 'addPhone'], problem)
+    assert.ok(page.text().includes('UDP port 51900 may still be closed') && page.html().includes('<figure class="qr">'), `${problem}\n${page.text()}`)
+  }
+
+  // While the domain provider refuses the password the program takes no change: the form says so, and the code stays.
+  const refused = await panelWithPortHelp('domainRefused', { setAddress: () => ({ refused: 'DOMAIN_REFUSED' }) })
+  await refused.page.press(portButton(refused.page))
+  assert.ok(formInPanel(refused.page), refused.page.text())
+  await refused.page.press('savePort')
+  assert.deepEqual(refused.page.calls.map(([name]) => name), ['addPhone', 'setAddress'])
+  assert.ok(formInPanel(refused.page) && refused.page.text().includes('The domain provider did not accept the user name or password.'), refused.page.text())
+})
+
+test('a problem that comes up while a phone\'s panel is open: a port in use is changed there, on another network it is not offered', async () => {
+  const inUse = await panelWithPortHelp(null)
+  inUse.now.problem = 'portInUse'
+  await inUse.page.again()
+  await inUse.page.press(portButton(inUse.page))
+  assert.ok(formInPanel(inUse.page), inUse.page.text())
+  await inUse.page.press('savePort')
+  assert.deepEqual(inUse.page.calls.map(([name]) => name), ['addPhone', 'setAddress', 'addPhone'])
+  assert.ok(inUse.page.html().includes('<figure class="qr">'), inUse.page.text())
+
+  // The box's own button is as before: its form opens in the box, in place of the phone's panel.
+  inUse.now.problem = 'portInUse'
+  await inUse.page.again()
+  await inUse.page.press('changePort')
+  assert.ok(inUse.page.html().includes('id="savePort"') && inUse.page.html().includes('id="closePanel"') && !inUse.page.html().includes('<figure class="qr">'), inUse.page.text())
+
+  // What is saved on another network would become the computer's home, and no phone is added from there.
+  const away = await panelWithPortHelp(null)
+  away.now.problem = 'anotherNetwork'
+  await away.page.again()
+  assert.equal(portButton(away.page), undefined, away.page.text())
+  assert.ok(!away.page.text().includes('Change the port') && away.page.html().includes('<figure class="qr">'), away.page.text())
+})
+
+test('on a Mac the phone\'s panel says what macOS may ask, and the panel is Chinese in Chinese', async () => {
+  let devices = []
+  const page = await openPage(() => serverPage({ onMac: true, devices }), 'zh-CN', { actions: { addPhone: () => { devices = [phoneRow('new')]; return madeCode('dev_p') } } })
+  await page.press('addPhone')
+  await page.press('portHow')
+  for (const words of ['第 1 步，共 2 步', '让手机加入你的 VPN', '用 WireGuard 扫描', 'UDP 端口 51820 可能仍未开放', '这台 Mac 届时可能会询问']) {
+    assert.ok(page.text().includes(words), `${words}\n${page.text()}`)
+  }
 })
