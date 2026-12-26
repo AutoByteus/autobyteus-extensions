@@ -44,6 +44,24 @@ test('checks catalog entries against their packages', async () => {
   await assert.rejects(checkCatalog(catalogFile, fetchUrl), /does not match its sha256/)
 })
 
+test('a catalog entry that says something else than its package about what the computer must have is refused', async () => {
+  const out = await tmp()
+  const { file, sha256, description } = await packExtension('desktop-control', { outDir: out })
+  const bytes = await fs.readFile(file)
+  const fetchUrl = async () => new Response(bytes)
+  const catalogFile = path.join(out, 'catalog.json')
+  const { version, requires, ...without } = description
+  const packageUrl = `https://github.com/AutoByteus/autobyteus-extensions/releases/download/desktop-control-v${version}/desktop-control-${version}.tar.gz`
+  const listing = async (entry) => {
+    await fs.writeFile(catalogFile, JSON.stringify({ extensions: [{ ...entry, packageUrl, sha256 }] }))
+    return checkCatalog(catalogFile, fetchUrl)
+  }
+  assert.deepEqual(await listing(description), [`desktop-control ${version}`])
+  await assert.rejects(listing({ ...without, version }), /differs from its catalog entry/)
+  const newer = { desktop: [{ ...requires.desktop[0], minVersion: '49' }] }
+  await assert.rejects(listing({ ...description, requires: newer }), /differs from its catalog entry/)
+})
+
 test('signs the exact catalog bytes with the key from the environment, checked against the public key', async () => {
   const out = await tmp()
   const keys = generateKeyPairSync('ed25519')
@@ -128,6 +146,31 @@ test('contract version 8: agent tools of every type are accepted, and the refuse
   assert.throws(() => checkDescription(eight({ needsThisComputer: 'yes' }), 'kit'), /needsThisComputer/)
   for (const field of [{ agentTools: [] }, { needsThisComputer: true }]) {
     assert.throws(() => checkDescription(eight({ contractVersion: 7, ...field }), 'kit'), new RegExp(Object.keys(field)[0]))
+  }
+})
+
+const REFUSED_REQUIRES = [
+  ['requires is not an object', 'GNOME'],
+  ['requires is null', null],
+  ['requires is a list', [{ name: 'GNOME' }]],
+  ['requires names nothing', {}],
+  ['another key than desktop', { desktop: [{ name: 'GNOME' }], memoryGb: 8 }],
+  ['desktop is not a list', { desktop: { name: 'GNOME' } }],
+  ['no desktop', { desktop: [] }],
+  ['a desktop that is not an object', { desktop: ['GNOME'] }],
+  ['a desktop without a name', { desktop: [{ session: 'wayland' }] }],
+  ['an empty name', { desktop: [{ name: '' }] }],
+  ['another key in a desktop', { desktop: [{ name: 'KDE', plasma: 6 }] }],
+  ['another session type', { desktop: [{ name: 'GNOME', session: 'mir' }] }],
+  ['a version as a number', { desktop: [{ name: 'GNOME', minVersion: 48 }] }],
+  ['a version that is not numbers with dots', { desktop: [{ name: 'GNOME', minVersion: '48+' }] }],
+]
+
+test('requires: the desktops an extension works on, at every contract version; a wrong form is not packed or listed', () => {
+  checkDescription(eight({ requires: { desktop: [{ name: 'GNOME', session: 'wayland', minVersion: '48' }, { name: 'KDE' }] } }), 'kit')
+  checkDescription(eight({ contractVersion: 1, requires: { desktop: [{ name: 'GNOME', minVersion: '48.1' }] } }), 'kit')
+  for (const [why, requires] of REFUSED_REQUIRES) {
+    assert.throws(() => checkDescription(eight({ requires }), 'kit'), /kit: invalid requires/, why)
   }
 })
 

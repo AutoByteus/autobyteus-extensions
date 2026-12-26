@@ -2,13 +2,18 @@
   "id": "desktop-control",
   "name": "Desktop Control",
   "description": "Let an agent look at this computer's screen, click and type for you, once you have allowed it in your desktop's own window. For GNOME on Wayland, such as the standard Ubuntu desktop. Nothing to download.",
-  "version": "2.0.0",
+  "version": "2.0.1",
   "contractVersion": 8,
   "offeredOn": "every-node",
   "platforms": [
     "linux-x64"
   ],
   "needsThisComputer": true,
+  "requires": {
+    "desktop": [
+      { "name": "GNOME", "session": "wayland", "minVersion": "48" }
+    ]
+  },
   "agentTools": [
     {
       "name": "view_desktop",

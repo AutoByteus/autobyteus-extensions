@@ -202,6 +202,8 @@ test('the description: contract version 8, the six tools, this computer, Linux o
   assert.equal(description.contractVersion, 8)
   assert.equal(description.provides, undefined)
   assert.equal(description.needsThisComputer, true)
+  // autobyteus-94: what a node must see before it offers Install. The part still checks the session it is about to use.
+  assert.deepEqual(description.requires, { desktop: [{ name: 'GNOME', session: 'wayland', minVersion: '48' }] })
   assert.equal(description.offeredOn, 'every-node')
   assert.deepEqual(description.platforms, ['linux-x64'])
   assert.equal(description.translations['zh-CN'].name, '桌面控制')
