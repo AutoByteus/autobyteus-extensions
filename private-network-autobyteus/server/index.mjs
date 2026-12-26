@@ -29,11 +29,11 @@ import { gunzipSync, inflateRawSync } from 'node:zlib'
 export const PROGRAM_VERSION = '0.2.0'
 const RELEASE_URL = `https://github.com/AutoByteus/autobyteus-tailscale/releases/download/vpn-v${PROGRAM_VERSION}`
 export const PROGRAM_SHA256 = Object.freeze({
-  'darwin-arm64': 'not-released-yet',
-  'darwin-x64': 'not-released-yet',
-  'linux-x64': 'not-released-yet',
-  'linux-arm64': 'not-released-yet',
-  'win32-x64': 'not-released-yet',
+  'darwin-arm64': '3aeb2fe75e00a2d952b24c18cf9f3b7e5d712a28a19db860f778bece10c04568',
+  'darwin-x64': '8f9030e557b8a1760e83b81e2812802cd0724ef75a98380b7a59aef657562785',
+  'linux-x64': '3ebbe35512802f8f6f3161e7d212bb76a7f6016249db3d4d0713a1e848ec3542',
+  'linux-arm64': 'f7d8556b44613d35cd16f47b61167400e4e44b46b57a1a9a3fc75936f0a3659f',
+  'win32-x64': 'd1fecdaee404770c07d998afae373fcbc46f13d60bc7311673b464e9e7e41084',
 })
 /** An extension developer's own program build: a folder (http(s) URL or local path) with the archives and SHA256SUMS. */
 const PROGRAM_URL_ENV = 'AUTOBYTEUS_VPN_PROGRAM_URL'

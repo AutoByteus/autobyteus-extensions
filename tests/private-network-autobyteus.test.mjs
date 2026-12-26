@@ -175,14 +175,11 @@ test('a placeholder pin (the package before the program release) refuses install
   await assert.rejects(fs.access(path.join(ctxOf().dir, 'program')))
 })
 
-// Until vpn-v0.2.0 is released the pins are placeholders; with its checksums, every one is required to be a SHA-256.
-test('the package\'s own pins are five, of v0.2.0: each a SHA-256, or a placeholder that refuses install', async () => {
+test('the release pin: all five platforms at v0.2.0 of the VPN program, each the SHA-256 of that release\'s archive', async () => {
   const module = await load()
   assert.equal(module.PROGRAM_VERSION, '0.2.0')
   assert.deepEqual(Object.keys(module.PROGRAM_SHA256).sort(), [...PLATFORMS].sort())
-  delete process.env.AUTOBYTEUS_VPN_PROGRAM_URL
-  if (PLATFORMS.every((name) => /^[0-9a-f]{64}$/.test(module.PROGRAM_SHA256[name]))) return
-  await assert.rejects(module.default.install(ctxOf()), /is not released yet/)
+  for (const platformName of PLATFORMS) assert.match(module.PROGRAM_SHA256[platformName], /^[0-9a-f]{64}$/, platformName)
 })
 
 test('without an override, install downloads the pinned release\'s archive for its platform', { skip: !PLATFORMS.includes(platform) }, async () => {
