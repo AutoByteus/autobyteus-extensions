@@ -458,6 +458,8 @@ const openPage = async (page, locale = 'en', { actions = {}, open, fields = {} }
 }
 const serverPage = (extra) => ({ state: 'server', address: '203.0.113.7', addressKind: 'ip', port: 51820, domainUpdate: null,
   localAddress: '192.168.1.20', placement: 'home', onMac: false, portProven: false, problem: null, devices: [], lastCode: null, ...extra })
+/** The "Change the port" link among the port's instructions, as the page offers it now. */
+const portButton = (page) => /class="link inline" id="(\w+)"/.exec(page.html())?.[1]
 
 test('on a Mac the port note says what macOS may ask, and the help says where to allow it', async () => {
   const note = {
@@ -576,9 +578,12 @@ test('a phone whose AutoByteus is not connected: its row leads to Phone Setup, a
   devices = [phoneRow('connected')]
   await page.again()
   assert.ok(page.text().includes('✓ The phone is on your VPN.') && page.text().includes('Next: connect AutoByteus'), page.text())
-  // Removed while its new code stands in its row: there is no row for it any more.
-  await page.press('closePhone')
-  await page.press('addPhone')
+  // Removed while its new code stands in its row: there is no row for it any more, so the panel goes and the page's
+  // two buttons are back.
+  devices = []
+  await page.again()
+  assert.ok(!page.text().includes('The phone is on your VPN.') && !page.text().includes('The code expired.'), page.text())
+  assert.ok(page.text().includes('Add a computer') && page.text().includes('Add a phone'), page.text())
 })
 
 test('what Phone Setup asks for opens once, only where the page\'s own button would', async () => {
@@ -611,15 +616,75 @@ test('changing the port in a phone\'s panel makes its code anew, and Escape ther
   await page.press('addPhone')
   await page.press('portHow')
   assert.ok(page.text().includes('At home: in your router, forward it to this computer, 192.168.1.20.'), page.text())
-  await page.press('changePort')
+  await page.press(portButton(page))
   assert.ok(page.text().includes('UDP port') && page.html().includes('id="cancelPort"'), page.text())
   await page.escape()
   assert.ok(!page.html().includes('id="cancelPort"') && page.text().includes('Waiting for the phone…'), page.text())
-  await page.press('changePort')
+  await page.press(portButton(page))
   await page.press('savePort')
   assert.deepEqual(page.calls.map(([name]) => name), ['addPhone', 'setAddress', 'addPhone'])
   assert.equal(page.calls[1][1].port, 51900)
   assert.ok(page.text().includes('UDP port 51900 may still be closed') && page.html().includes('id="portHow" aria-expanded="true"'), page.text())
+})
+
+/** A phone's panel with "How to open it" open, on a page whose problem and port can change under it. */
+const panelWithPortHelp = async (before, { setAddress } = {}) => {
+  const now = { problem: before, port: 51820, devices: [] }
+  const page = await openPage(() => serverPage(now), 'en', {
+    fields: { port: { value: '51900', focus() {}, select() {} } },
+    actions: {
+      addPhone: () => { now.devices = [phoneRow('new')]; return madeCode('dev_p') },
+      setAddress: setAddress ?? ((input) => { Object.assign(now, { port: input.port, problem: now.problem === 'portInUse' ? null : now.problem }); return serverPage(now) }),
+    },
+  })
+  await page.press('addPhone')
+  await page.press('portHow')
+  return { page, now }
+}
+/** The form opened in the phone's panel: its own Cancel, and the code still there. */
+const formInPanel = (page) => page.html().includes('id="savePort"') && page.html().includes('id="cancelPort"') && page.html().includes('<figure class="qr">')
+
+test('Change the port in a phone\'s panel while the page reports a problem: the form opens there, and saving makes the new code', async () => {
+  for (const problem of ['addressChanged', 'domainUnreachable']) {
+    const { page } = await panelWithPortHelp(problem)
+    await page.press(portButton(page))
+    assert.ok(formInPanel(page), `${problem}\n${page.text()}`)
+    await page.press('savePort')
+    assert.deepEqual(page.calls.map(([name]) => name), ['addPhone', 'setAddress', 'addPhone'], problem)
+    assert.ok(page.text().includes('UDP port 51900 may still be closed') && page.html().includes('<figure class="qr">'), `${problem}\n${page.text()}`)
+  }
+
+  // While the domain provider refuses the password the program takes no change: the form says so, and the code stays.
+  const refused = await panelWithPortHelp('domainRefused', { setAddress: () => ({ refused: 'DOMAIN_REFUSED' }) })
+  await refused.page.press(portButton(refused.page))
+  assert.ok(formInPanel(refused.page), refused.page.text())
+  await refused.page.press('savePort')
+  assert.deepEqual(refused.page.calls.map(([name]) => name), ['addPhone', 'setAddress'])
+  assert.ok(formInPanel(refused.page) && refused.page.text().includes('The domain provider did not accept the user name or password.'), refused.page.text())
+})
+
+test('a problem that comes up while a phone\'s panel is open: a port in use is changed there, on another network it is not offered', async () => {
+  const inUse = await panelWithPortHelp(null)
+  inUse.now.problem = 'portInUse'
+  await inUse.page.again()
+  await inUse.page.press(portButton(inUse.page))
+  assert.ok(formInPanel(inUse.page), inUse.page.text())
+  await inUse.page.press('savePort')
+  assert.deepEqual(inUse.page.calls.map(([name]) => name), ['addPhone', 'setAddress', 'addPhone'])
+  assert.ok(inUse.page.html().includes('<figure class="qr">'), inUse.page.text())
+
+  // The box's own button is as before: its form opens in the box, in place of the phone's panel.
+  inUse.now.problem = 'portInUse'
+  await inUse.page.again()
+  await inUse.page.press('changePort')
+  assert.ok(inUse.page.html().includes('id="savePort"') && inUse.page.html().includes('id="closePanel"') && !inUse.page.html().includes('<figure class="qr">'), inUse.page.text())
+
+  // What is saved on another network would become the computer's home, and no phone is added from there.
+  const away = await panelWithPortHelp(null)
+  away.now.problem = 'anotherNetwork'
+  await away.page.again()
+  assert.equal(portButton(away.page), undefined, away.page.text())
+  assert.ok(!away.page.text().includes('Change the port') && away.page.html().includes('<figure class="qr">'), away.page.text())
 })
 
 test('on a Mac the phone\'s panel says what macOS may ask, and the panel is Chinese in Chinese', async () => {

@@ -122,17 +122,21 @@ function notice() {
   return view.portProven || ui.phone ? '' : portNote();
 }
 
-/** Where the UDP port is opened, and the way to another port: in the note at the top and in a phone's panel. */
-function portSteps(editing, cancel) {
+/**
+ * Where the UDP port is opened, and the way to another port: in the note at the top and in a phone's panel, each with
+ * its own `change` button. None in the cloud, and none on another network: what is saved there would become the
+ * computer's home.
+ */
+function portSteps(editing, change, cancel) {
   const cloud = view.placement === 'cloud';
   const values = { port: view.port, lan: view.localAddress };
   let where;
   if (cloud) where = `<p>${h('portOnlyCloud')}</p>`;
   else if (view.placement === 'container') where = `<p>${h('portDocker', values)}</p><p>${h('portHomeDocker')}</p><p>${h('portCloud')}</p>`;
   else where = `<p>${h(view.localAddress ? 'portHome' : 'portHomeNoLan', values)}</p><p>${h('portCloud')}</p>`;
-  const change = cloud ? '' : editing ? portForm(cancel)
-    : `<p>${h('portTaken')} <button type="button" class="link inline" id="changePort">${h('changePort')}</button></p>`;
-  return `${where}${change}`;
+  const otherPort = cloud || view.problem === 'anotherNetwork' ? '' : editing ? portForm(cancel)
+    : `<p>${h('portTaken')} <button type="button" class="link inline" id="${change}">${h('changePort')}</button></p>`;
+  return `${where}${otherPort}`;
 }
 
 /** What shows that the port is open, and on a Mac what macOS may ask when the first device connects. */
@@ -142,7 +146,7 @@ function portNote() {
   const cloud = view.placement === 'cloud';
   const values = { port: view.port };
   const help = ui.help ? `<ul>${view.onMac ? `<li>${h('helpMac')}</li>` : ''}<li>${h('help1')}</li>${cloud ? '' : `<li>${h('help2')}</li><li>${h('help3')}</li>`}</ul>` : '';
-  return `<div class="note"><h3>${h('portTitle', values)}</h3>${portSteps(ui.panel === 'port', 'closePanel')}${proofLine()}
+  return `<div class="note"><h3>${h('portTitle', values)}</h3>${portSteps(ui.panel === 'port', 'changePort', 'closePanel')}${proofLine()}
     ${fold('help', ui.help, 'portHelp')}${help}</div>`;
 }
 
@@ -424,7 +428,9 @@ const ON = {
   phoneNext: () => post({ openPage: 'phoneSetup' }),
   closePhone: leaveForm,
   portHow: () => { ui.portHow = !ui.portHow; ui.portEdit = false; },
-  cancelPort: () => { ui.portEdit = false; delete ui.error.address; draw(); document.getElementById('changePort')?.focus({ preventScroll: true }); },
+  // A phone's panel: the port form opens in it, whatever the page reports, so that the phone's code stays.
+  changePhonePort: () => { ui.portEdit = true; draw(); document.getElementById('port')?.select(); },
+  cancelPort: () => { ui.portEdit = false; delete ui.error.address; draw(); document.getElementById('changePhonePort')?.focus({ preventScroll: true }); },
   trouble: () => { ui.trouble = !ui.trouble; },
   openNodes: () => post({ openPage: 'manageNodes' }),
   closeRenew: () => { ui.renew = null; delete ui.error.renew; },
@@ -444,12 +450,8 @@ const ON = {
   leaveYes: () => run('leaveYes', 'leave', async () => { await act('leave'); ui.ask = ''; }),
   changeAddress: () => openForm('', view.problem === 'domainRefused' ? 'password' : 'address'),
   useDomain: () => openForm('domain', 'address'),
-  changePort: () => {
-    // In a phone's panel the form opens there, so that the panel stays.
-    if (ui.phone && !view.problem) { ui.portEdit = true; draw(); document.getElementById('port')?.select(); return; }
-    // Without an address there is no port to save on its own: the form with both opens.
-    if (view.address === null) openForm('', 'address'); else openForm('', 'port', 'port');
-  },
+  // Without an address there is no port to save on its own: the form with both opens.
+  changePort: () => (view.address === null ? openForm('', 'address') : openForm('', 'port', 'port')),
   // The port alone: the address and its domain update stay, with the saved password.
   savePort: () => run('savePort', 'address', async () => {
     const saved = await act('setAddress', { address: view.address, port: portTyped(), domainUpdate: view.domainUpdate });

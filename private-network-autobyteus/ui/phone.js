@@ -34,7 +34,7 @@ function phonePanel() {
   const unproven = !view.portProven;
   const port = { port: view.port };
   // macOS asks when the first device connects, often while the owner is at that device: he reads it here before.
-  const how = ui.portHow ? `${portSteps(ui.portEdit, 'cancelPort')}${view.onMac ? proofLine() : ''}` : '';
+  const how = ui.portHow ? `${portSteps(ui.portEdit, 'changePhonePort', 'cancelPort')}${view.onMac ? proofLine() : ''}` : '';
   const warning = unproven ? `<div class="note warn"><p>${h('portMaybe', port)}</p>${fold('portHow', ui.portHow, 'portHow')}${how}</div>` : '';
   const lines = phone.renew ? [h('renew1', { name: phone.name }), h('renew2')] : [h('phone1'), h('phone2')];
   const steps = `${lines.map((line) => `<li>${line}</li>`).join('')}<li>${h('phone3')}<small>${h('phone3b')}</small></li>`;
