@@ -27,7 +27,7 @@ scripts/                pack, check-catalog, sign-catalog
 | Tailscale (`private-network-tailscale`) | every node | the AutoByteus Tailscale program (pinned 0.2.0, `AutoByteus/autobyteus-tailscale`): this node joins the owner's tailnet as a machine of its own; `provides: "private-network"` |
 | Your VPN (`private-network-own-vpn`) | every node not in a container | nothing: it uses the VPN this computer is already on (WireGuard, OpenVPN, …); `provides: "private-network"`, `networkKind: "routed"`, contract version 2 |
 | AutoByteus VPN (`private-network-autobyteus`) | every node | the AutoByteus VPN program (pinned 0.2.0, `AutoByteus/autobyteus-tailscale`, tag `vpn-v0.2.0`): the owner's own VPN, its server or a computer that joined it; `provides: "private-network"`, `ownerRun`, contract version 9 |
-| Computer Engine (`computer-engine`) | nodes outside containers on Apple silicon Macs or Linux x86_64 | about 1 GB on Mac or 0.90 GiB on Linux, each file pinned by SHA-256: Lima 2.3.1, the Ubuntu 26.04 cloud image, Docker Engine and CLI 29.10.2; about 4 GB of disk after Install, growing with computers' images to 100 GB at most, freed by Remove; `provides: "computer-engine"`, contract version 4 |
+| Computer Engine (`computer-engine`) | nodes outside containers on Apple silicon Macs or Linux x86_64 | about 1 GB on Mac or 0.90 GiB on Linux, each file pinned by SHA-256: Lima 2.3.1, the Ubuntu 26.04 cloud image, Docker Engine and CLI 29.10.2; about 4 GB of disk after Install, growing with computers' images to 100 GB at most, freed by Remove; `provides: "computer-engine"`; five agent tools and a skill, contract version 10 |
 | Shared File System (`shared-file-system`) | Macs and Linux computers not in a container | the AutoByteus file server (pinned 0.3.0, `AutoByteus/autobyteus-file-server`); `provides: "shared-file-system"`, contract version 5 |
 | Desktop Control (`desktop-control`) | nodes outside containers on Linux x64 whose user's desktop is GNOME 48 or newer with Wayland | nothing: it uses what a standard Ubuntu desktop has and names a missing package; six agent tools and a skill, contract version 8 |
 
@@ -111,10 +111,19 @@ then reads "Not set up". An older AutoByteus ignores it.
 
 ### Computer Engine (`computer-engine`): the virtual machine for your computers and your agents' computers
 
-Contract version 4 (autobyteus-808): the role `computer-engine`, whose `start` gets the folders the node lists, each
+Contract version 10 (autobyteus-961): an agent that has Computer Engine ticked under Extensions gets its five tools
+(`create_computer`, `run_in_computer`, `stop_computer`, `destroy_computer`, `list_computers`, declared in
+`extension.json`, handled by the server part) and its skill, `skills/autobyteus-computers/`. An application's agent
+that names `computer-engine` in its `extensionIds` gets them too, which no other extension's tools do. AutoByteus still
+manages the computers: the handlers check the arguments the declaration cannot describe and ask `ctx.computers`. An
+older AutoByteus shows "Needs a newer AutoByteus". Version 1.0.0 (contract version 4) brought agents nothing, since
+AutoByteus itself held the tools; an AutoByteus with contract version 10 holds none, so 1.0.0 gives agents nothing
+there until it is updated.
+
+The role `computer-engine` (contract version 4, autobyteus-808): its `start` gets the folders the node lists, each
 with its `mountPoint` (version 3, autobyteus-770, sent the broad roots without one and is no longer accepted for this
 role). AutoByteus core starts the engine with the first computer (`start { hostFolders }`, answered with the engine's `dockerCommand`, `dockerHost` and `dockerConfig`) and stops
-it after the last (`stop {}`); an older AutoByteus shows "Needs a newer AutoByteus". The part runs Lima with
+it after the last (`stop {}`). The part runs Lima with
 rootful Docker Engine inside: the machine in `ctx.shortDir` (`LIMA_HOME`, the instance `c`: its sockets must stay under
 104 bytes on macOS and 108 on Linux after resolving symlinks; checked before downloads), everything else in `ctx.dir`
 (`HOME` too), so nothing lands in `~/.lima`; its Docker
@@ -277,7 +286,8 @@ desktop, Ubuntu 24.04 among them, shows "not supported".
 ## Tests
 
 `npm test` (Node 22, no dependencies): the Voice Input, Tailscale and Computer Engine server parts against scripted
-programs (the Computer Engine's with test pins and a scripted `limactl` and `docker`), the Your VPN
+programs (the Computer Engine's with test pins and a scripted `limactl` and `docker`, and its tools against a scripted
+`ctx.computers`), the Your VPN
 server part and page against a stand-in for core's host network, the Shared File System server part (two computers
 joined in memory over real local sockets, with a scripted file server and system tools; nothing is mounted and no
 password is asked), packing, the catalog check and signing.
@@ -336,9 +346,11 @@ A phone is added on the extension's page (`ui/phone.js`): the program draws the 
 the node of it (`ctx.privateNetwork.phoneAdded`, contract version 9) before the page has it, and adds to the page's
 answer whether AutoByteus on each phone is connected. No key is in any text that leaves the program.
 
-**The Computer Engine's order** (each step on the founder's word): the AutoByteus app that reads contract version 4 and
-gives each shared folder its mount point (autobyteus-808) is released first; then the package (`computer-engine-v1.0.0`), then its catalog
-entry: its `extension.json` fields (`provides` included) plus `packageUrl` and `sha256` from that release.
+**The Computer Engine's order** (each step on the founder's word): the AutoByteus app that reads its contract version
+is released first (version 10 for 2.0.0, which manages the computers for the extension's tools); then the package
+(`computer-engine-v<version>`), then its catalog entry: its `extension.json` fields (`provides` and `agentTools`
+included) plus `packageUrl` and `sha256` from that release. For 2.0.0, then the Agent Package Creator that ticks it
+(`AutoByteus/autobyteus-agents`).
 
 **Shared File System's order** (each step on the founder's word): the AutoByteus app that reads contract version 5
 (autobyteus-834) is released first; then the program (`AutoByteus/autobyteus-file-server`, `v0.3.0`; the repository

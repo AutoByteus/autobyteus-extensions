@@ -1,5 +1,7 @@
-// The Computer Engine's server part (id `computer-engine`; AutoByteus extension contract, version 4, §4;
-// `provides: "computer-engine"`, autobyteus-770 C-2, autobyteus-808 C-2).
+// The Computer Engine's server part (id `computer-engine`; AutoByteus extension contract, version 10, §4;
+// `provides: "computer-engine"`, autobyteus-770 C-2, autobyteus-808 C-2). It brings agents the five computer tools
+// (contract version 8) and handles them: AutoByteus manages the computers themselves and gives this part
+// `ctx.computers` (contract version 10, autobyteus-961).
 //
 // Lima runs a Linux machine with rootful Docker inside: vz on Apple silicon, QEMU with KVM on Linux x86_64.
 // The part installs nothing outside ctx.dir and ctx.shortDir. It checks Linux prerequisites but never installs them.
@@ -829,7 +831,83 @@ export function createComputerEngine({ builds = BUILDS, host = realHost, env = p
     }
   }
 
-  return { install, status, stop: stopForLifecycle, actions: { start, stop } }
+  return { install, status, stop: stopForLifecycle, actions: { start, stop }, agentTools: computerTools }
 }
+
+// ── 6. Tools: what an agent asks of its computers ──
+
+/** A result carries only fields with a value, as AutoByteus's own tools do: no null, '', [] or {}, at any depth. */
+const withValues = (value) => {
+  if (Array.isArray(value)) return value.map(withValues)
+  if (value === null || typeof value !== 'object') return value
+  return Object.fromEntries(Object.entries(value).map(([key, child]) => [key, withValues(child)])
+    .filter(([, child]) => !(child === null || child === '' || (typeof child === 'object' && Object.keys(child).length === 0))))
+}
+/** The tool result every runtime reads: the value as text and structured. */
+const answered = (value) => {
+  const text = JSON.stringify(withValues(JSON.parse(JSON.stringify(value))))
+  return { content: [{ type: 'text', text }], structuredContent: JSON.parse(text) }
+}
+/** `{ error: { code, message } }` in the text too: the native runtime hands the agent only the text of a refusal. */
+const refused = (code, message) => ({ ...answered({ error: { code, message } }), isError: true })
+
+/** What a handler refuses itself: an argument the declaration cannot describe. */
+class ArgumentError extends Error { code = 'COMPUTER_ARGUMENT_INVALID' }
+const must = (condition, message) => { if (!condition) throw new ArgumentError(message) }
+const isText = (value) => value.trim() !== ''
+const only = (input, takes) => {
+  const unknown = Object.keys(input).find((name) => !takes.includes(name))
+  must(unknown === undefined, `Unsupported argument '${unknown}'.`)
+}
+const texts = (list, name) => {
+  must(list.length > 0 && list.every(isText), `${name} must be a non-empty list of strings.`)
+  return list.map((entry) => entry.trim())
+}
+/** Which computer is meant: exactly one of its ID and the user's name for it. */
+const selectorOf = ({ computerId, computerName }) => {
+  must((computerId === undefined) !== (computerName === undefined), 'Give exactly one of computerId and computerName.')
+  const [key, value] = computerId !== undefined ? ['computerId', computerId] : ['computerName', computerName]
+  must(isText(value), `${key} must be a non-empty string.`)
+  return { [key]: value.trim() }
+}
+
+/**
+ * One tool: the argument names it takes and what it asks of the node for the calling run. The node checked the
+ * arguments' types against the declaration. Every error of `ctx.computers` has the `code` the agent reads (contract
+ * version 10), so nothing is decided here.
+ */
+const tool = (takes, handle) => async (ctx, { run, arguments: input }) => {
+  try {
+    only(input, takes)
+    return answered(await handle(ctx.computers, run.id, input))
+  } catch (error) {
+    return refused(error.code, error.message)
+  }
+}
+
+const computerTools = Object.freeze({
+  create_computer: tool(['sharedFolders', 'autobyteus', 'name'], (computers, runId, { sharedFolders = [], autobyteus, name }) => {
+    must(sharedFolders.every((folder) => isText(folder.name) && Object.keys(folder).every((key) => key === 'name' || key === 'path')),
+      'sharedFolders must be a list of {name} or {path, name}.')
+    if (autobyteus) only(autobyteus, ['agentPackages'])
+    const node = autobyteus ? { agentPackages: texts(autobyteus.agentPackages, 'autobyteus.agentPackages') } : null
+    must(name === undefined || isText(name), 'name must be a non-empty string.')
+    must(name === undefined || !autobyteus, 'A computer with a name is a plain one: leave out autobyteus, or leave out name '
+      + 'for a temporary computer with AutoByteus.')
+    return computers.create(runId, {
+      name: name?.trim() ?? null,
+      sharedFolders: sharedFolders.map((folder) => ({ ...folder, name: folder.name.trim() })),
+      autobyteus: node,
+    })
+  }),
+  run_in_computer: tool(['computerId', 'computerName', 'argv', 'timeoutSeconds'], (computers, runId, input) =>
+    computers.runIn(runId, selectorOf(input), texts(input.argv, 'argv'), input.timeoutSeconds ?? null)),
+  stop_computer: tool(['computerId', 'computerName'], (computers, runId, input) => computers.stop(runId, selectorOf(input))),
+  destroy_computer: tool(['computerId'], (computers, runId, { computerId }) => {
+    must(isText(computerId), 'computerId must be a non-empty string.')
+    return computers.destroy(runId, computerId.trim())
+  }),
+  list_computers: tool([], (computers, runId) => computers.list(runId)),
+})
 
 export default createComputerEngine()
