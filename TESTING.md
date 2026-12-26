@@ -17,6 +17,11 @@ program.
 Tests never write out a package's own version. They read it from the package's `extension.json` or the packed
 description, so raising a version changes no test.
 
+Download first, then fake `setTimeout`. A download while it is faked leaves Node's HTTP client a timer it cannot
+clear, which can later fail the whole test file after its tests ("Cannot destructure property 'socket' of
+'parser.deref(...)'"). `tests/private-network-autobyteus.test.mjs` refuses it on every Node version; a new suite that
+fakes timers and downloads takes the same guard.
+
 ## Desktop Control
 `tests/desktop-control.test.mjs` runs the server part against a scripted session program. The session program itself
 (`desktop-control/server/*.py`, the desktop's portals) is proved only by the live tests, on a Linux host with Docker:
@@ -49,6 +54,10 @@ need a clean checkout of the commit. Follow `.github/workflows/release-extension
 `npm test`, then `node scripts/pack.mjs <id> --expect-version <version>`.
 Check the archive and checksum under dist/. This is a local check, not a tag,
 publication or catalog update. A macOS run does not cover Linux-only tests.
+
+The release job installs the newest Node 22 (`node-version: 22`), which can be newer than the one here. Run this
+build with that version (from nodejs.org, checked against its SHASUMS256.txt): a suite that passes on an older Node
+can fail there.
 
 ## Voice Input integration
 Use a temporary data directory and home, the packaged part, an isolated node

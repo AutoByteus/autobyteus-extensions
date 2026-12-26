@@ -72,6 +72,17 @@ const sha = (bytes) => createHash('sha256').update(bytes).digest('hex')
 const HOST = { name: 'Home Mac', runsInContainer: false, inWindowsApp: false, localNetwork: { id: 'gw_made_up', address: '192.168.1.20' } }
 /** The real timer, so that a test can wait while the part's own timers are mocked. */
 const realTimeout = setTimeout
+/**
+ * Download first, then fake the timers. Node's HTTP client clears its idle timer with the global clearTimeout, so a
+ * download while setTimeout is faked leaves a real timer behind that can later fire on a collected connection and fail
+ * the whole file after its tests ("Cannot destructure property 'socket' of 'parser.deref(...)'"). Node 22.24 shows it
+ * and 22.23 does not, so every version refuses it here.
+ */
+const realFetch = globalThis.fetch
+const fetchWithRealTimers = (...args) => {
+  assert.ok(setTimeout === realTimeout, 'a download while setTimeout is faked: install first, then t.mock.timers.enable')
+  return realFetch(...args)
+}
 
 let server, base, root, programLog, part, n = 0, sums
 let logs, removed, added, connected, host
@@ -97,6 +108,7 @@ const card = async () => {
 const installAndStart = async () => { await part.install(ctxOf()); await part.start(ctxOf()) }
 
 before(async () => {
+  globalThis.fetch = fetchWithRealTimers
   server = http.createServer((request, response) => {
     if (request.url === '/SHA256SUMS') response.end(sums)
     else if (request.url === `/${archiveName}`) { response.setHeader('content-length', archive.length); response.end(archive) }
@@ -105,7 +117,7 @@ before(async () => {
   await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve))
   base = `http://127.0.0.1:${server.address().port}`
 })
-after(() => server.close())
+after(() => { globalThis.fetch = realFetch; server.close() })
 beforeEach(async () => {
   root = await fs.mkdtemp(path.join(os.tmpdir(), 'private-network-autobyteus-test-'))
   programLog = path.join(root, 'program.log')
@@ -347,10 +359,11 @@ test('removing a device ends the access its phone got over the VPN, before it le
 })
 
 test('the node is asked again soon while it cannot say yet, then every minute', async (t) => {
+  await part.install(ctxOf())
   t.mock.timers.enable({ apis: ['setTimeout'] })
   let asked = 0
   host = async () => { asked += 1; if (asked === 1) throw new Error('the node is starting'); return HOST }
-  await installAndStart()
+  await part.start(ctxOf())
   await waitFor(() => asked === 1)
   t.mock.timers.tick(2_000)
   await waitFor(async () => asked === 2 && (await actions()).filter((line) => line.startsWith('localHost ')).length === 1)
