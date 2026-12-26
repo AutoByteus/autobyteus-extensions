@@ -757,10 +757,12 @@ function createConnections({ records, program, location, limits, host, shareTher
   /** macOS may refuse AutoByteus the mounted folder; then it is asked again until it is allowed. */
   async function look(ctx, c) {
     if (!location.mac) return
-    const { allowed } = await program.answer(ctx.dir, ['look', location.entry(c.name)], { signal: c.abort.signal, timeoutMs: 0 })
+    const { signal } = c.abort
+    const { allowed } = await program.answer(ctx.dir, ['look', location.entry(c.name)], { signal, timeoutMs: 0 })
       .catch(() => ({ allowed: true }))
     // A look cut off because the connection is being given up is no answer: what was last known stays, for `release`.
-    if (c.abort.signal.aborted) return
+    // Asked of the signal it began with: a late end comes when a failed Disconnect has already put a new one.
+    if (signal.aborted) return
     c.denied = allowed === false
     if (c.denied) {
       setTimeout(() => { if (c.denied && c.stream) void look(ctx, c) }, limits.lookAgainMs).unref()
