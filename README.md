@@ -29,7 +29,7 @@ scripts/                pack, check-catalog, sign-catalog
 | AutoByteus VPN (`private-network-autobyteus`) | every node | the AutoByteus VPN program (pinned 0.2.0, `AutoByteus/autobyteus-tailscale`, tag `vpn-v0.2.0`): the owner's own VPN, its server or a computer that joined it; `provides: "private-network"`, `ownerRun`, contract version 9 |
 | Computer Engine (`computer-engine`) | nodes outside containers on Apple silicon Macs or Linux x86_64 | about 1 GB on Mac or 0.90 GiB on Linux, each file pinned by SHA-256: Lima 2.3.1, the Ubuntu 26.04 cloud image, Docker Engine and CLI 29.10.2; about 4 GB of disk after Install, growing with computers' images to 100 GB at most, freed by Remove; `provides: "computer-engine"`, contract version 4 |
 | Shared File System (`shared-file-system`) | Macs and Linux computers not in a container | the AutoByteus file server (pinned 0.3.0, `AutoByteus/autobyteus-file-server`); `provides: "shared-file-system"`, contract version 5 |
-| Desktop Control (`desktop-control`) | nodes outside containers on Linux x64, for GNOME on Wayland | nothing: it uses what a standard Ubuntu desktop has and names a missing package; six agent tools and a skill, contract version 8 |
+| Desktop Control (`desktop-control`) | nodes outside containers on Linux x64 whose user's desktop is GNOME 48 or newer with Wayland | nothing: it uses what a standard Ubuntu desktop has and names a missing package; six agent tools and a skill, contract version 8 |
 
 ### Voice Input
 
@@ -236,7 +236,14 @@ Contract version 8: an agent that has Desktop Control ticked under Extensions ge
 `click_on_desktop`, `drag_on_desktop`, `scroll_on_desktop`, `type_on_desktop`, `press_keys_on_desktop`, declared in
 `extension.json`, handled by the server part) and its skill, `skills/desktop-control/`. `needsThisComputer` keeps it
 off nodes in containers. An older AutoByteus shows "Needs a newer AutoByteus". The part never downloads or installs
-anything. Version 1.0.0 (contract version 7, autobyteus-60) filled the role `desktop-control`, for which AutoByteus
+anything.
+
+**Where it is offered.** From 2.0.1, `requires.desktop` names GNOME 48 or newer with Wayland: a node whose user's desktop
+is another one, or that sees none (a server, SSH, the Windows app), lists it without Install and says why. An
+AutoByteus that does not know `requires` lists and installs it as before. The declaration is what a node can tell before
+Install; the part's own check stays, because it asks the very session it is about to use for the portals' versions, also
+after Install, in another session and on an older AutoByteus. Change what the part checks and what is declared together
+when another desktop is supported or a newer GNOME is needed. Version 1.0.0 (contract version 7, autobyteus-60) filled the role `desktop-control`, for which AutoByteus
 itself held the tools; an AutoByteus with contract version 8 has no such role, so 1.0.0 gives agents nothing there
 until it is updated.
 
@@ -288,6 +295,10 @@ a real GNOME in a container, on request: see `TESTING.md`.
 
 Nothing is released without the founder's word.
 
+**Desktop Control 2.0.1** (`requires`; no new contract version): release the AutoByteus beta that reads `requires`,
+then the package (`desktop-control-v2.0.1`), then its catalog entry, with `requires`, and the catalog. Released in
+another order, an AutoByteus without the field offers it as 2.0.0 does.
+
 **Desktop Control 2.0.0**: release the AutoByteus beta with extension contract version 8, then the package
 (`desktop-control-v2.0.0`), then its catalog entry and the catalog, then the Computer Use Operator that ticks it
 (`AutoByteus/autobyteus-agents`).
@@ -337,7 +348,7 @@ placeholders is never released.
 
 **Desktop Control's order** (each step on the founder's word): the AutoByteus app that reads its contract version is
 released first (version 8 for 2.0.0); then the package (`desktop-control-v<version>`), then its catalog entry: its
-`extension.json` fields (`agentTools` included) plus `packageUrl` and `sha256` from that release.
+`extension.json` fields (`agentTools` and `requires` included) plus `packageUrl` and `sha256` from that release.
 
 1. **A package.** Raise the version in `<id>/extension.json`, merge, then push the tag `<id>-v<version>` (for example
    `voice-input-v2.0.0`). The workflow *Release an extension* tests, packs and publishes `<id>-<version>.tar.gz` and
