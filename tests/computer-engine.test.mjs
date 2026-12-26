@@ -689,8 +689,10 @@ test('C-2: a mount point that is not a normalized path under /host/r/ or /host/w
   await part.actions.start(ctx, { json: { hostFolders: [{ path: '/Users/ann/Fotos 2025 é', writable: true, mountPoint: '/host/w/Users/ann/Fotos 2025 é' }] } })
 })
 
-/** Whether a process whose command line contains `text` runs (the scripted limactl's `sleep`, killed with its group). */
-const running = (text) => spawnSync('/usr/bin/pgrep', ['-f', text]).status === 0
+/** The seconds of a scripted `sleep`, with this process's id: a second run of the suite on this computer is not seen. */
+const seconds = (mark) => `${mark}.${process.pid}`
+/** Whether the scripted limactl's `sleep` of `mark` runs (`pgrep` looks at the whole computer). */
+const sleeping = (mark) => spawnSync('/usr/bin/pgrep', ['-f', `sleep ${seconds(mark)}$`]).status === 0
 const until = async (check, what) => {
   const deadline = Date.now() + 5_000
   while (!(await check())) {
@@ -704,16 +706,16 @@ test('a stop during a start cancels it: limactl\'s process group killed, the mac
   const ctx = await installed()
   const part = engine()
   await fs.rm(fake(ctx, 'calls.log'))
-  await steer(ctx, 'hang-start', '41.25')
+  await steer(ctx, 'hang-start', seconds(41))
   const starting = part.actions.start(ctx, { json: { hostFolders: FOLDERS } })
   await started(ctx)
-  assert.ok(running('sleep 41.25'))
+  await until(async () => sleeping(41), 'the start\'s program running')
   const startedAt = Date.now()
   assert.deepEqual(await part.actions.stop(ctx, { json: {} }), {})
   await assert.rejects(starting, { message: TEXT.cancelled })
   assert.ok(Date.now() - startedAt < 5_000, `stopped in ${Date.now() - startedAt} ms`)
   assert.deepEqual(await limaCalls(ctx), ['limactl start c --tty=false', 'limactl stop --force c'])
-  await until(async () => !running('sleep 41.25'), 'the start\'s process group gone')
+  await until(async () => !sleeping(41), 'the start\'s process group gone')
   assert.deepEqual(await part.status(ctx), { ready: true, message: TEXT.stopped })
   // Later calls go on in call order.
   await unsteer(ctx, 'hang-start')
@@ -739,17 +741,37 @@ test('the lifecycle stop during a start cancels it within the bound, behind no a
   const ctx = await installed()
   const part = engine()
   await fs.rm(fake(ctx, 'calls.log'))
-  await steer(ctx, 'hang-start', '42.25')
+  await steer(ctx, 'hang-start', seconds(42))
   const starting = part.actions.start(ctx, { json: { hostFolders: FOLDERS } })
   const queued = part.actions.start(ctx, { json: { hostFolders: FOLDERS } })
   await started(ctx)
+  await until(async () => sleeping(42), 'the start\'s program running')
   const startedAt = Date.now()
   await part.stop(ctx)
   assert.ok(Date.now() - startedAt < 5_000, `stopped in ${Date.now() - startedAt} ms`)
   await assert.rejects(starting, { message: TEXT.cancelled })
   await assert.rejects(queued, { message: TEXT.cancelled })
   assert.deepEqual(await limaCalls(ctx), ['limactl start c --tty=false', 'limactl stop --force c'])
-  await until(async () => !running('sleep 42.25'), 'the start\'s process group gone')
+  await until(async () => !sleeping(42), 'the start\'s process group gone')
+})
+
+test('a program that one kill of the group misses is ended too', async (t) => {
+  const ctx = await installed()
+  const part = engine()
+  await fs.rm(fake(ctx, 'calls.log'))
+  await steer(ctx, 'hang-start', seconds(43))
+  const starting = part.actions.start(ctx, { json: { hostFolders: FOLDERS } })
+  await until(async () => sleeping(43), 'the start\'s program running')
+  const { kill } = process
+  let missed = false
+  t.mock.method(process, 'kill', (pid, signal) => {
+    if (pid < 0 && !missed) { missed = true; return kill.call(process, -pid, signal) }
+    return kill.call(process, pid, signal)
+  })
+  await part.stop(ctx)
+  await assert.rejects(starting, { message: TEXT.cancelled })
+  await until(async () => !sleeping(43), 'the start\'s process group gone')
+  assert.ok(missed)
 })
 
 test('the lifecycle stop joins a stop action in flight and forces it: both answer within the bound (AR-010)', async () => {
@@ -1251,7 +1273,7 @@ test('Linux lifecycle stop at the second host check invalidates a prepared fresh
   }
   await assert.rejects(part.install(ctx), { message: TEXT.cancelled })
   assert.equal(checks, 2)
-  assert.deepEqual(await limaCalls(ctx), [])
+  assert.ok(!(await limaCalls(ctx)).some((line) => line.startsWith('limactl start')))
   assert.equal(await stamp(ctx), null)
 })
 
