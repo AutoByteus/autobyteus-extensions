@@ -5,8 +5,20 @@ import { checkAgentTools, checkSkills } from './agent-kit.mjs'
 
 export const DESCRIPTION_FIELDS = [
   'id', 'name', 'description', 'version', 'contractVersion', 'offeredOn', 'provides', 'networkKind', 'needsHostNetwork', 'ownerRun', 'platforms',
-  'needsThisComputer', 'agentTools', 'translations',
+  'needsThisComputer', 'agentTools', 'translations', 'requires',
 ]
+
+const isObject = (value) => typeof value === 'object' && value !== null && !Array.isArray(value)
+
+const isDesktop = (value) => isObject(value) && Object.keys(value).every((key) => ['name', 'session', 'minVersion'].includes(key))
+  && typeof value.name === 'string' && value.name !== ''
+  && [undefined, 'wayland', 'x11'].includes(value.session)
+  && (value.minVersion === undefined || (typeof value.minVersion === 'string' && /^\d+(\.\d+)*$/.test(value.minVersion)))
+
+// What the computer must have beyond `platforms` (autobyteus-94). AutoByteus reads a form it does not know as "needs a
+// newer AutoByteus" and one without the field ignores it, so only a form it knows may be packed or listed.
+const isRequires = (value) => isObject(value) && Object.keys(value).join() === 'desktop'
+  && Array.isArray(value.desktop) && value.desktop.length > 0 && value.desktop.every(isDesktop)
 
 /** Checks an `extension.json` the way AutoByteus reads it; returns the description. */
 export function checkDescription(description, where) {
@@ -53,6 +65,7 @@ export function checkDescription(description, where) {
       }
     }
   }
+  if (description?.requires !== undefined && !isRequires(description.requires)) problems.push('requires')
   if (problems.length) throw new Error(`${where}: invalid ${problems.join(', ')}`)
   return description
 }

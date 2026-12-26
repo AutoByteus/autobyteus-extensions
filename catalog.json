@@ -146,13 +146,22 @@
       "id": "desktop-control",
       "name": "Desktop Control",
       "description": "Let an agent look at this computer's screen, click and type for you, once you have allowed it in your desktop's own window. For GNOME on Wayland, such as the standard Ubuntu desktop. Nothing to download.",
-      "version": "2.0.0",
+      "version": "2.0.1",
       "contractVersion": 8,
       "offeredOn": "every-node",
       "platforms": [
         "linux-x64"
       ],
       "needsThisComputer": true,
+      "requires": {
+        "desktop": [
+          {
+            "name": "GNOME",
+            "session": "wayland",
+            "minVersion": "48"
+          }
+        ]
+      },
       "agentTools": [
         {
           "name": "view_desktop",
@@ -319,8 +328,8 @@
           "description": "让智能体查看这台电脑的屏幕、替你点击和输入，前提是你先在桌面系统自己的窗口中允许。适用于使用 Wayland 的 GNOME，例如标准的 Ubuntu 桌面。无需下载。"
         }
       },
-      "packageUrl": "https://github.com/AutoByteus/autobyteus-extensions/releases/download/desktop-control-v2.0.0/desktop-control-2.0.0.tar.gz",
-      "sha256": "f66cb3df1b83019a9f501aa7ae9accc6bb734d718132533e4c5082c54cbdd8f5"
+      "packageUrl": "https://github.com/AutoByteus/autobyteus-extensions/releases/download/desktop-control-v2.0.1/desktop-control-2.0.1.tar.gz",
+      "sha256": "0a2fd145a8c6971250e67273e1bb4e31578ab3b7a88fc85e97c0bf720efcf776"
     }
   ]
 }
