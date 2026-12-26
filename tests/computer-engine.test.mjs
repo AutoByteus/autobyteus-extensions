@@ -176,18 +176,19 @@ const installed = async (pins = PINS_A) => {
   return ctx
 }
 
-test('the description: contract version 4, provides computer-engine, every node, Apple silicon and Linux x86_64', async () => {
+test('the description: contract version 10, provides computer-engine, every node, Apple silicon and Linux x86_64', async () => {
   const description = checkDescription(JSON.parse(await fs.readFile('computer-engine/extension.json', 'utf8')), 'computer-engine')
   assert.equal(description.id, 'computer-engine')
   assert.equal(description.name, 'Computer Engine')
-  assert.equal(description.contractVersion, 4)
+  assert.equal(description.contractVersion, 10)
   assert.equal(description.provides, 'computer-engine')
   assert.equal(description.offeredOn, 'every-node')
   assert.deepEqual(description.platforms, ['darwin-arm64', 'linux-x64'])
   assert.deepEqual(Object.keys(BUILDS), description.platforms)
   assert.match(description.description, /0\.90 GiB on Linux.*No administrator password is needed on Mac\..*On Linux you need QEMU and KVM/)
   assert.match(description.translations['zh-CN'].description, /Linux 上下载约 0\.90 GiB.*Mac 上无需管理员密码.*Linux 上需要 QEMU 和 KVM/)
-  assert.match(description.description, /^Runs computers for you and your agents .* without Docker Desktop\. Downloads about 1 GB/)
+  assert.match(description.description, /^Runs computers for you and your agents .* without Docker Desktop\. An agent with Computer Engine ticked under Extensions gets the computer tools and their skill\. Downloads about 1 GB/)
+  assert.match(description.translations['zh-CN'].description, /在智能体的“扩展”中勾选计算机引擎后，它会获得计算机工具和相应的技能。/)
   assert.match(description.description, /about 1\.2 GB, or 2\.3 GB with AutoByteus/)
   assert.match(description.translations['zh-CN'].description, /为你和你的智能体运行计算机/)
   // REQ-004: the card states the disk it may use before Install (CRR-001 F-2)
@@ -197,7 +198,8 @@ test('the description: contract version 4, provides computer-engine, every node,
   assert.match(description.description, /Remove leaves QEMU packages installed\..*uninstall them separately.*distribution’s package manager/)
   assert.match(description.translations['zh-CN'].description, /移除计算机引擎不会卸载 QEMU 软件包。.*发行版的软件包管理器单独卸载/)
   assert.equal(description.translations['zh-CN'].name, '计算机引擎')
-  // The role needs contract version 4 (autobyteus-808 SR-027): the released apps at 3 send the broad roots without
+  // Its tools need contract version 8 and `ctx.computers` version 10, so an older AutoByteus keeps what it has and shows
+  // "Needs a newer AutoByteus". The role needs contract version 4 (autobyteus-808 SR-027): the released apps at 3 send the broad roots without
   // `mountPoint`, so the packer refuses the engine at 3 or lower; no unknown role.
   assert.throws(() => checkDescription({ ...description, contractVersion: 3 }, 'v3'), /invalid provides/)
   assert.throws(() => checkDescription({ ...description, contractVersion: 2 }, 'v2'), /invalid provides/)
@@ -209,9 +211,11 @@ test('the package packs with the contract layout; every pin is an https URL with
   const { readTarGz } = await import('../scripts/lib/tar-gz.mjs')
   const packed = await packExtension('computer-engine', { outDir: path.join(root, 'pack') })
   const contents = readTarGz(await fs.readFile(packed.file))
-  assert.deepEqual([...contents.keys()].sort(), ['extension.json', 'server/index.mjs', 'ui/index.html'])
+  assert.deepEqual([...contents.keys()].sort(),
+    ['extension.json', 'server/index.mjs', 'skills/autobyteus-computers/SKILL.md', 'ui/index.html'])
   const manifest = JSON.parse(contents.get('extension.json').toString())
-  assert.equal(manifest.contractVersion, 4)
+  assert.equal(manifest.contractVersion, 10)
+  assert.match(contents.get('skills/autobyteus-computers/SKILL.md').toString(), /^---\nname: autobyteus-computers\n/)
   assert.equal(manifest.provides, 'computer-engine')
   assert.deepEqual(manifest.platforms, Object.keys(BUILDS))
   for (const pin of Object.values(BUILDS).flatMap((build) => Object.values(build.pins))) {
@@ -1415,4 +1419,94 @@ test('Linux: the replaced program cannot be removed after the swap: the update s
   assert.deepEqual((await fs.readdir(ctx.dir)).filter((name) => /\.(new|old|tmp)$/.test(name)), [])
   assert.deepEqual(await stamp(ctx), stampOf(LINUX_NEW, PINS_LINUX.image))
   await assertRetained(ctx)
+})
+
+// ── The tools an agent gets (contract version 8), handled here; AutoByteus manages the computers (`ctx.computers`). ──
+
+/** `ctx.computers` as the node gives it, with what each call was asked and a scripted answer or refusal. */
+const scriptedComputers = (answer = { ok: true }) => {
+  const calls = []
+  const method = (name) => async (...args) => {
+    calls.push([name, ...args])
+    if (answer instanceof Error) throw answer
+    return answer
+  }
+  return { calls, ctx: { computers: Object.fromEntries(['create', 'runIn', 'stop', 'destroy', 'list'].map((name) => [name, method(name)])) } }
+}
+const callTool = (ctx, name, input) => realPart.agentTools[name](ctx, { run: { id: 'run-1', agentName: 'Writer' }, arguments: input })
+
+test('the tools are those AutoByteus released: names, texts and parameters, each handled', async () => {
+  // Written by AutoByteus's released contract; the one change: "Studio's Computers tab" reads "the Computers tab". The
+  // declared types also decide two arguments: `name: null` and `autobyteus: null` are refused by the node now.
+  const released = JSON.parse(await fs.readFile('tests/computer-engine-released-tools.json', 'utf8'))
+  const declared = JSON.parse(await fs.readFile('computer-engine/extension.json', 'utf8')).agentTools
+  assert.deepEqual(declared, released)
+  assert.deepEqual(Object.keys(realPart.agentTools), released.map((tool) => tool.name))
+})
+
+test('each tool asks the computers for the calling run, with its arguments trimmed and empty ones explicit', async () => {
+  const { calls, ctx } = scriptedComputers()
+  await callTool(ctx, 'create_computer', {})
+  await callTool(ctx, 'create_computer', { name: ' Marketing computer ' })
+  await callTool(ctx, 'create_computer', {
+    sharedFolders: [{ name: ' Tax 2025 ' }, { path: '/data/articles', name: 'articles' }], autobyteus: { agentPackages: [' /pkg/writer '] } })
+  await callTool(ctx, 'run_in_computer', { computerName: ' Books ', argv: ['ls'] })
+  await callTool(ctx, 'run_in_computer', { computerId: 'cmp_1', argv: ['sleep', ' 5 '], timeoutSeconds: 10 })
+  await callTool(ctx, 'stop_computer', { computerId: ' cmp_1 ' })
+  await callTool(ctx, 'destroy_computer', { computerId: ' cmp_1 ' })
+  await callTool(ctx, 'list_computers', {})
+  assert.deepEqual(calls, [
+    ['create', 'run-1', { name: null, sharedFolders: [], autobyteus: null }],
+    ['create', 'run-1', { name: 'Marketing computer', sharedFolders: [], autobyteus: null }],
+    ['create', 'run-1', { name: null, sharedFolders: [{ name: 'Tax 2025' }, { path: '/data/articles', name: 'articles' }],
+      autobyteus: { agentPackages: ['/pkg/writer'] } }],
+    ['runIn', 'run-1', { computerName: 'Books' }, ['ls'], null],
+    ['runIn', 'run-1', { computerId: 'cmp_1' }, ['sleep', '5'], 10],
+    ['stop', 'run-1', { computerId: 'cmp_1' }],
+    ['destroy', 'run-1', 'cmp_1'],
+    ['list', 'run-1'],
+  ])
+})
+
+test('an answer is the value as text and structured; a refusal of the computers keeps its code and message', async () => {
+  const value = { computers: [{ computerId: 'cmp_1', name: null }] }
+  const answered = await callTool(scriptedComputers(value).ctx, 'list_computers', {})
+  assert.deepEqual(answered, { content: [{ type: 'text', text: JSON.stringify(value) }], structuredContent: value })
+
+  const gone = Object.assign(new Error('The computer cmp_1 no longer exists.'), { code: 'COMPUTER_NOT_FOUND' })
+  const refused = await callTool(scriptedComputers(gone).ctx, 'destroy_computer', { computerId: 'cmp_1' })
+  const error = { error: { code: 'COMPUTER_NOT_FOUND', message: 'The computer cmp_1 no longer exists.' } }
+  assert.deepEqual(refused, { content: [{ type: 'text', text: JSON.stringify(error) }], structuredContent: error, isError: true })
+})
+
+test('an argument the declaration cannot describe is refused here, before any computer is asked', async () => {
+  const { calls, ctx } = scriptedComputers()
+  const refusals = [
+    ['create_computer', { name: '  ' }, /^name must be a non-empty string\.$/],
+    ['create_computer', { name: 'Books', autobyteus: { agentPackages: ['/pkg'] } },
+      /^A computer with a name is a plain one: leave out autobyteus, or leave out name for a temporary computer with AutoByteus\.$/],
+    ['create_computer', { lifetimeMinutes: 60 }, /^Unsupported argument 'lifetimeMinutes'\.$/],
+    ['create_computer', { agentPackages: ['/pkg'] }, /^Unsupported argument 'agentPackages'\.$/],
+    ['create_computer', { autobyteus: { agentPackages: [] } }, /^autobyteus\.agentPackages must be a non-empty list of strings\.$/],
+    ['create_computer', { autobyteus: { agentPackages: ['/pkg'], image: 'x' } }, /^Unsupported argument 'image'\.$/],
+    ['create_computer', { sharedFolders: [{ name: ' ' }] }, /^sharedFolders must be a list of \{name\} or \{path, name\}\.$/],
+    ['create_computer', { sharedFolders: [{ name: 'x', writable: true }] }, /^sharedFolders must be a list of \{name\} or \{path, name\}\.$/],
+    ['run_in_computer', { argv: ['ls'] }, /exactly one of computerId and computerName/],
+    ['run_in_computer', { computerId: 'cmp_1', computerName: 'Books', argv: ['ls'] }, /exactly one of computerId and computerName/],
+    ['run_in_computer', { computerName: ' ', argv: ['ls'] }, /^computerName must be a non-empty string\.$/],
+    ['run_in_computer', { computerId: 'cmp_1', argv: [] }, /^argv must be a non-empty list of strings\.$/],
+    ['run_in_computer', { computerId: 'cmp_1', argv: ['ls', ' '] }, /^argv must be a non-empty list of strings\.$/],
+    ['run_in_computer', { computerId: 'cmp_1', argv: ['ls'], sandboxId: 'sbx_1' }, /^Unsupported argument 'sandboxId'\.$/],
+    ['stop_computer', {}, /exactly one of computerId and computerName/],
+    ['stop_computer', { computerId: 'cmp_1', force: true }, /^Unsupported argument 'force'\.$/],
+    ['destroy_computer', { computerId: ' ' }, /^computerId must be a non-empty string\.$/],
+    ['list_computers', { all: true }, /^Unsupported argument 'all'\.$/],
+  ]
+  for (const [name, input, message] of refusals) {
+    const result = await callTool(ctx, name, input)
+    assert.equal(result.isError, true, `${name} ${JSON.stringify(input)}`)
+    assert.equal(result.structuredContent.error.code, 'COMPUTER_ARGUMENT_INVALID', `${name} ${JSON.stringify(input)}`)
+    assert.match(result.structuredContent.error.message, message)
+  }
+  assert.deepEqual(calls, [])
 })
